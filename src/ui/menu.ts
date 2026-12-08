@@ -1,13 +1,15 @@
 import { ACHIEVEMENTS, ACHIEVEMENT_COUNT, GROUP_NAMES, GROUP_ORDER, unlockedCount, type AchievementState } from '../data/achievements';
 import { AUTHOR_MAX, MAP_NAME_MAX, isMapCode, newMapId, normalizeCode, validateGoal, type CustomMap, type MapCore, type SharedMapInfo } from '../data/custom';
-import { DAILY_ID, dailyDateText, dailyKey } from '../data/daily';
-import { CAMPAIGN, CAMPAIGNS, MOLCH_CAMPAIGN, SCENARIOS, goalText, isUnlocked, nextScenario, requiredWin, speciesOf, type Goal, type Scenario } from '../data/maps';
+import { DAILY_ID, dailyKey } from '../data/daily';
+import { CAMPAIGN, CAMPAIGNS, MOLCH_CAMPAIGN, SCENARIOS, isUnlocked, nextScenario, requiredWin, speciesOf, type Goal, type Scenario } from '../data/maps';
 import { activeDownstreamOf, activeUpstreamOf, factorFrom, isFresh, type RiverInfo, type RiverLink } from '../data/river';
 import { SPECIES, SPECIES_ORDER, type Species } from '../data/species';
 import { CLOUD_SLOTS, type DailyBoard, type DailyResult } from '../online/cloud';
 import { LOCAL_SLOTS, formatSavedAt, slotLabel, type SaveEntry, type Settings } from '../online/saves';
 import type { SimStats } from '../sim/protocol';
-import { icon } from './hud';
+import { editorSummary, icon } from './hud';
+import { getLang, locale, t, tx, type Lang } from '../i18n';
+import { goalLabel, speciesWord } from './words';
 
 export interface MenuCallbacks {
   /** neues Spiel; ohne Volk gilt das der Karte (Kampagne) oder der Otterclan */
@@ -63,6 +65,8 @@ export interface MenuCallbacks {
   onRiverRefresh(): Promise<void>;
   /** erreichte Errungenschaften und Zähler */
   achievements(): AchievementState;
+  /** Sprache umschalten */
+  onLang(lang: Lang): void;
 }
 
 /** Stand des laufenden Spiels auf der Tageskarte */
@@ -78,9 +82,27 @@ export interface DailyScore {
 export type MenuView = 'start' | 'menu' | 'campaign' | 'daily' | 'river' | 'achievements' | 'maps' | 'mapsave' | 'saves' | 'settings' | 'intro' | 'end' | null;
 
 function metaText(e: SaveEntry | undefined): string {
-  if (!e) return 'leer';
+  if (!e) return t('leer');
   const m = e.meta;
-  return `${m.scenarioName} · Tag ${m.day}, Jahr ${m.year} · ${m.population} Bewohner · ${formatSavedAt(m.savedAt)}`;
+  return `${tx(m.scenarioName)} · ${t('Tag {day}, Jahr {year}', { day: m.day, year: m.year })} · ${t('{n} Bewohner', { n: m.population })} · ${formatSavedAt(m.savedAt)}`;
+}
+
+/** Datum der Tageskarte (20261107) in der eingestellten Sprache */
+function dayText(key: string): string {
+  const d = new Date(Number(key.slice(0, 4)), Number(key.slice(4, 6)) - 1, Number(key.slice(6, 8)));
+  return getLang() === 'de' ? `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}` : d.toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** erster Buchstabe groß */
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Knöpfe zum Umschalten der Sprache */
+function langSwitch(): string {
+  const cur = getLang();
+  const b = (l: Lang, label: string) => `<button class="lang-btn${cur === l ? ' active' : ''}" data-act="lang" data-lang="${l}" lang="${l}">${label}</button>`;
+  return `<div class="lang-switch" role="group" aria-label="Language / Sprache">${b('en', 'English')}${b('de', 'Deutsch')}</div>`;
 }
 
 /** Fremde Texte (Spielernamen, Fehlermeldungen) sicher ins HTML setzen */
@@ -89,7 +111,7 @@ function esc(s: string): string {
 }
 
 function nameInput(value: string): string {
-  return `<label>Name <input class="player-name" type="text" maxlength="20" placeholder="Dein Name" value="${esc(value)}"></label>`;
+  return `<label>${t('Name')} <input class="player-name" type="text" maxlength="20" placeholder="${t('Dein Name')}" value="${esc(value)}"></label>`;
 }
 
 /**
@@ -161,7 +183,7 @@ export class Menu {
     this.root.classList.remove('hidden');
     this.root.innerHTML = `
       <div class="dialog ${cls}">
-        ${title ? `<div class="dialog-head"><h2>${title}</h2>${closable ? `<button class="icon-btn" data-act="close" title="Schließen">${icon('close')}</button>` : ''}</div>` : ''}
+        ${title ? `<div class="dialog-head"><h2>${title}</h2>${closable ? `<button class="icon-btn" data-act="close" title="${t('Schließen')}">${icon('close')}</button>` : ''}</div>` : ''}
         <div class="dialog-body">${body}</div>
       </div>`;
   }
@@ -177,37 +199,38 @@ export class Menu {
     const ach = this.cb.achievements();
     const achDone = unlockedCount(ach);
     const latest = ACHIEVEMENTS.filter((a) => ach.unlocked[a.id]).sort((a, b) => ach.unlocked[b.id] - ach.unlocked[a.id])[0];
-    const achText = `${achDone} von ${ACHIEVEMENT_COUNT} erreicht.${latest ? ` Zuletzt: ${latest.title}.` : ' Kleine Ziele über alle Spiele hinweg.'}`;
+    const achText = t('{done} von {all} erreicht.', { done: achDone, all: ACHIEVEMENT_COUNT }) + (latest ? ` ${t('Zuletzt: {title}.', { title: t(latest.title) })}` : ` ${t('Kleine Ziele über alle Spiele hinweg.')}`);
     const all = CAMPAIGNS.flat();
     const next = all.find((sc) => !won.includes(sc.id) && isUnlocked(sc.id, won));
     const wonCount = all.filter((sc) => won.includes(sc.id)).length;
     const campaignText = next
-      ? `${wonCount} von ${all.length} Karten geschafft. Nächste Karte: ${next.name}, etwa ${next.minutes} Minuten.`
-      : `Alle ${all.length} Karten geschafft. Jede Karte lässt sich nochmal spielen.`;
+      ? t('{won} von {all} Karten geschafft. Nächste Karte: {name}, etwa {min} Minuten.', { won: wonCount, all: all.length, name: t(next.name), min: next.minutes ?? 0 })
+      : t('Alle {all} Karten geschafft. Jede Karte lässt sich nochmal spielen.', { all: all.length });
     this.dialog(
       '',
       `
-      <div class="start-title"><span class="logo">Waterwake</span><span class="tagline">Otter und Molche am wilden Fluss</span></div>
+      ${langSwitch()}
+      <div class="start-title"><span class="logo">Waterwake</span><span class="tagline">${t('Otter und Molche am wilden Fluss')}</span></div>
       <div class="start-cards">
-        <button class="start-card" data-act="campaign">${icon('trophy')}<b>Kampagnen</b><small>${campaignText}</small></button>
-        <button class="start-card" data-act="daily">${icon('calendar')}<b>Tageskarte</b><small>Karte vom ${dailyDateText(dailyKey())}, für alle gleich. Wertung in der Bestenliste.</small></button>
-        <button class="start-card" data-act="maps">${icon('editor')}<b>Karteneditor</b><small>Eigene Täler bauen, teilen und per Code spielen.</small></button>
-        <button class="start-card" data-act="achievements">${icon('medal')}<b>Errungenschaften</b><small>${achText}</small></button>
-        <button class="start-card" data-act="river">${icon('river')}<b>Flusskette</b><small>${river ? `Kette „${esc(river.name)}“, Code ${river.code}. Was oben abfließt, kommt bei dir als Quelle an.` : 'Mehrere Spieler bilden einen Fluss: Was oben abfließt, kommt unten als Quelle an.'}</small></button>
-        ${auto ? `<button class="start-card" data-act="continue">${icon('play')}<b>Weiterspielen</b><small>${metaText(auto)}</small></button>` : ''}
-        <button class="start-card" data-act="saves">${icon('save')}<b>Spielstände</b><small>Laden aus dem Browser oder der Cloud.</small></button>
-        <button class="start-card" data-act="settings">${icon('settings')}<b>Einstellungen</b><small>Miniatur-Unschärfe, Schatten.</small></button>
+        <button class="start-card" data-act="campaign">${icon('trophy')}<b>${t('Kampagnen')}</b><small>${campaignText}</small></button>
+        <button class="start-card" data-act="daily">${icon('calendar')}<b>${t('Tageskarte')}</b><small>${t('Karte vom {date}, für alle gleich. Wertung in der Bestenliste.', { date: dayText(dailyKey()) })}</small></button>
+        <button class="start-card" data-act="maps">${icon('editor')}<b>${t('Karteneditor')}</b><small>${t('Eigene Täler bauen, teilen und per Code spielen.')}</small></button>
+        <button class="start-card" data-act="achievements">${icon('medal')}<b>${t('Errungenschaften')}</b><small>${achText}</small></button>
+        <button class="start-card" data-act="river">${icon('river')}<b>${t('Flusskette')}</b><small>${river ? t('Kette „{name}“, Code {code}. Was oben abfließt, kommt bei dir als Quelle an.', { name: esc(river.name), code: river.code }) : t('Mehrere Spieler bilden einen Fluss: Was oben abfließt, kommt unten als Quelle an.')}</small></button>
+        ${auto ? `<button class="start-card" data-act="continue">${icon('play')}<b>${t('Weiterspielen')}</b><small>${metaText(auto)}</small></button>` : ''}
+        <button class="start-card" data-act="saves">${icon('save')}<b>${t('Spielstände')}</b><small>${t('Laden aus dem Browser oder der Cloud.')}</small></button>
+        <button class="start-card" data-act="settings">${icon('settings')}<b>${t('Einstellungen')}</b><small>${t('Miniatur-Unschärfe, Schatten, Ton, Sprache.')}</small></button>
         <div class="start-card wide free">
-          ${icon('wasser')}<b>Freies Spiel</b><small>Zufallskarte ohne Ziel, mit Ottern oder Molchen. Dieselbe Kartennummer ergibt dieselbe Karte.</small>
+          ${icon('wasser')}<b>${t('Freies Spiel')}</b><small>${t('Zufallskarte ohne Ziel, mit Ottern oder Molchen. Dieselbe Kartennummer ergibt dieselbe Karte.')}</small>
           <div class="free-row">
-            <label>Karte <input class="seed" type="number" min="1" max="999999" value="${this.seed}"></label>
-            <label>Volk <select class="volk">${SPECIES_ORDER.map((id) => `<option value="${id}"${id === this.volk ? ' selected' : ''}>${SPECIES[id].name}</option>`).join('')}</select></label>
-            <label><input class="freebuild" type="checkbox"> Baukasten: Wasserbau kostenlos</label>
-            <button class="btn" data-act="free">Start</button>
+            <label>${t('Karte')} <input class="seed" type="number" min="1" max="999999" value="${this.seed}"></label>
+            <label>${t('Volk')} <select class="volk">${SPECIES_ORDER.map((id) => `<option value="${id}"${id === this.volk ? ' selected' : ''}>${speciesWord(id, 'name')}</option>`).join('')}</select></label>
+            <label><input class="freebuild" type="checkbox"> ${t('Baukasten: Wasserbau kostenlos')}</label>
+            <button class="btn" data-act="free">${t('Start')}</button>
           </div>
         </div>
       </div>
-      <p class="start-help">Rechte Maustaste dreht die Kamera, Rad zoomt, Shift + Ziehen verschiebt. Auf dem Handy: zwei Finger.</p>`,
+      <p class="start-help">${t('Rechte Maustaste dreht die Kamera, Rad zoomt, Shift + Ziehen verschiebt. Auf dem Handy: zwei Finger.')}</p>`,
       'start',
       false,
     );
@@ -219,33 +242,33 @@ export class Menu {
     this.lastMenuStats = stats;
     if (stats?.editor) {
       this.dialog(
-        'Karteneditor',
-        `<p class="note">${stats.scenarioName} · ${stats.sources} ${stats.sources === 1 ? 'Quelle' : 'Quellen'} · ${stats.sinks} ${stats.sinks === 1 ? 'Abfluss' : 'Abflüsse'} · Start ${stats.startSet ? 'gesetzt' : 'automatisch'}</p>
+        t('Karteneditor'),
+        `<p class="note">${esc(tx(stats.scenarioName))} · ${editorSummary(stats.sources, stats.sinks, stats.startSet)}</p>
         <div class="menu-list">
-          <button class="btn" data-act="resume">${icon('editor')}Weiter bearbeiten</button>
-          <button class="btn secondary" data-act="mapsave">${icon('save')}Karte speichern und teilen</button>
-          <button class="btn secondary" data-act="map-test">${icon('play')}Probespiel auf dieser Karte</button>
-          <button class="btn secondary" data-act="settings">${icon('settings')}Einstellungen</button>
-          <button class="btn secondary" data-act="main">${icon('menu')}Hauptmenü</button>
+          <button class="btn" data-act="resume">${icon('editor')}${t('Weiter bearbeiten')}</button>
+          <button class="btn secondary" data-act="mapsave">${icon('save')}${t('Karte speichern und teilen')}</button>
+          <button class="btn secondary" data-act="map-test">${icon('play')}${t('Probespiel auf dieser Karte')}</button>
+          <button class="btn secondary" data-act="settings">${icon('settings')}${t('Einstellungen')}</button>
+          <button class="btn secondary" data-act="main">${icon('menu')}${t('Hauptmenü')}</button>
         </div>`,
       );
       return;
     }
     const daily = stats && stats.scenario === DAILY_ID ? this.cb.dailyScore() : null;
     const head = stats
-      ? `<p class="note">${stats.scenarioName} · Tag ${stats.season.day}, Jahr ${stats.season.year} · ${stats.population} ${SPECIES[stats.species].many} · ${daily ? `Wertung: ${daily.score} Punkte` : `Ziel: ${goalText(stats.goal, stats.species)}`}</p>`
+      ? `<p class="note">${esc(tx(stats.scenarioName))} · ${t('Tag {day}, Jahr {year}', { day: stats.season.day, year: stats.season.year })} · ${stats.population} ${speciesWord(stats.species, 'many')} · ${daily ? t('Wertung: {n} Punkte', { n: daily.score }) : `${t('Ziel')}: ${goalLabel(stats.goal, stats.species)}`}</p>`
       : '';
-    const dailyPart = daily ? (daily.submitted ? `<p class="note">Die Wertung von ${daily.score} Punkten steht in der Bestenliste.</p>` : this.dailyRow(daily)) : '';
+    const dailyPart = daily ? (daily.submitted ? `<p class="note">${t('Die Wertung von {n} Punkten steht in der Bestenliste.', { n: daily.score })}</p>` : this.dailyRow(daily)) : '';
     this.dialog(
-      'Menü',
+      t('Menü'),
       `${head}${dailyPart}
       <div class="menu-list">
-        <button class="btn" data-act="resume">${icon('play')}Weiterspielen</button>
-        <button class="btn secondary" data-act="saves">${icon('save')}Spielstände speichern und laden</button>
-        <button class="btn secondary" data-act="river">${icon('river')}Flusskette${this.cb.riverLink() ? `: ${esc(this.cb.riverLink()!.name)}` : ''}</button>
-        <button class="btn secondary" data-act="achievements">${icon('medal')}Errungenschaften</button>
-        <button class="btn secondary" data-act="settings">${icon('settings')}Einstellungen</button>
-        <button class="btn secondary" data-act="main">${icon('menu')}Hauptmenü</button>
+        <button class="btn" data-act="resume">${icon('play')}${t('Weiterspielen')}</button>
+        <button class="btn secondary" data-act="saves">${icon('save')}${t('Spielstände speichern und laden')}</button>
+        <button class="btn secondary" data-act="river">${icon('river')}${t('Flusskette')}${this.cb.riverLink() ? `: ${esc(this.cb.riverLink()!.name)}` : ''}</button>
+        <button class="btn secondary" data-act="achievements">${icon('medal')}${t('Errungenschaften')}</button>
+        <button class="btn secondary" data-act="settings">${icon('settings')}${t('Einstellungen')}</button>
+        <button class="btn secondary" data-act="main">${icon('menu')}${t('Hauptmenü')}</button>
       </div>`,
     );
   }
@@ -259,19 +282,19 @@ export class Menu {
         const done = won.includes(sc.id);
         const open = isUnlocked(sc.id, won);
         const req = requiredWin(sc.id);
-        const state = done ? 'Geschafft' : open ? `Etwa ${sc.minutes} Minuten` : `Gesperrt: zuerst ${req ? req.name : 'die Karte davor'} gewinnen`;
+        const state = done ? t('Geschafft') : open ? t('Etwa {n} Minuten', { n: sc.minutes ?? 0 }) : t('Gesperrt: zuerst {name} gewinnen', { name: req ? t(req.name) : t('die Karte davor') });
         return `<div class="slot${open ? '' : ' locked'}">
-        <div class="slot-info"><b>${i + 1}. ${sc.name}${done ? ` ${icon('trophy')}` : ''}</b><small>${goalText(sc.goal, speciesOf(sc))}. ${state}.</small></div>
-        <button class="btn${done ? ' secondary' : ''}" data-act="play" data-id="${sc.id}" ${open ? '' : 'disabled'}>${done ? 'Nochmal' : 'Spielen'}</button>
+        <div class="slot-info"><b>${i + 1}. ${t(sc.name)}${done ? ` ${icon('trophy')}` : ''}</b><small>${goalLabel(sc.goal, speciesOf(sc))}. ${state}.</small></div>
+        <button class="btn${done ? ' secondary' : ''}" data-act="play" data-id="${sc.id}" ${open ? '' : 'disabled'}>${done ? t('Nochmal') : t('Spielen')}</button>
       </div>`;
       });
     this.dialog(
-      'Kampagnen',
-      `<p class="note"><b>Der Otterclan:</b> fünf Karten, jede mit eigenem Tal und eigenem Ziel. Ein Sieg schaltet die nächste Karte frei.</p>
+      t('Kampagnen'),
+      `<p class="note"><b>${speciesWord('otter', 'title')}:</b> ${t('fünf Karten, jede mit eigenem Tal und eigenem Ziel. Ein Sieg schaltet die nächste Karte frei.')}</p>
       ${rows(CAMPAIGN).join('')}
-      <p class="note"><b>Das Molchvolk:</b> drei Karten mit einem Volk, das mit Stein baut, im Wasser wohnt und die Dürre fürchtet. Offen nach dem ersten Sieg im Ottertal.</p>
+      <p class="note"><b>${speciesWord('molch', 'title')}:</b> ${t('drei Karten mit einem Volk, das mit Stein baut, im Wasser wohnt und die Dürre fürchtet. Offen nach dem ersten Sieg im Ottertal.')}</p>
       ${rows(MOLCH_CAMPAIGN).join('')}
-      <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+      <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
     );
   }
 
@@ -283,35 +306,35 @@ export class Menu {
     this.back = from;
     const link = this.cb.riverLink();
     const busy = this.riverBusy ? 'disabled' : '';
-    const error = this.riverError ? `<p class="note bad">${esc(this.riverError)}</p>` : '';
+    const error = this.riverError ? `<p class="note bad">${esc(tx(this.riverError))}</p>` : '';
     if (!link) {
       this.dialog(
-        'Flusskette',
-        `<p class="note">Mehrere Spieler bilden einen Fluss. Wer in der Kette oben steht, gibt sein Wasser nach unten weiter: Was bei ihm am Kartenrand abfließt, kommt beim Spieler darunter aus den Quellen. Staut er, wird es unten knapp; lässt er die Flutwelle durch, kommt sie unten an. Gemeldet wird jede Minute, solange gespielt wird; dafür reicht das anonyme Konto.</p>
+        t('Flusskette'),
+        `<p class="note">${t('Mehrere Spieler bilden einen Fluss. Wer in der Kette oben steht, gibt sein Wasser nach unten weiter: Was bei ihm am Kartenrand abfließt, kommt beim Spieler darunter aus den Quellen. Staut er, wird es unten knapp; lässt er die Flutwelle durch, kommt sie unten an. Gemeldet wird jede Minute, solange gespielt wird; dafür reicht das anonyme Konto.')}</p>
         <div class="daily-row">${nameInput(this.cb.getName())}</div>
         <div class="daily-row">
-          <label>Neue Kette <input class="river-name" type="text" maxlength="40" placeholder="Name der Kette"></label>
-          <button class="btn" data-act="river-create" ${busy}>${icon('river')}Anlegen</button>
+          <label>${t('Neue Kette')} <input class="river-name" type="text" maxlength="40" placeholder="${t('Name der Kette')}"></label>
+          <button class="btn" data-act="river-create" ${busy}>${icon('river')}${t('Anlegen')}</button>
         </div>
         <div class="daily-row">
-          <label>Code <input class="river-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters"></label>
-          <button class="btn" data-act="river-join" ${busy}>${icon('cloud')}Beitreten</button>
+          <label>${t('Code')} <input class="river-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters"></label>
+          <button class="btn" data-act="river-join" ${busy}>${icon('cloud')}${t('Beitreten')}</button>
         </div>
         ${error}
-        <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+        <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
       );
       return;
     }
     const shareLink = `${location.origin}${location.pathname}?kette=${link.code}`;
     this.dialog(
-      'Flusskette',
-      `<p class="note">Kette <b>${esc(link.name)}</b>, Code <b class="code">${link.code}</b><br>${esc(shareLink)}</p>
+      t('Flusskette'),
+      `<p class="note">${t('Kette <b>{name}</b>, Code <b class="code">{code}</b>', { name: esc(link.name), code: link.code })}<br>${esc(shareLink)}</p>
       <div class="board">${this.riverHtml()}</div>
       ${error}
       <div class="btn-row">
-        <button class="btn secondary" data-act="river-refresh" ${busy}>${icon('cloud')}Aktualisieren</button>
-        <button class="btn secondary" data-act="river-leave" ${busy}>${icon('close')}Kette verlassen</button>
-        <button class="btn secondary" data-act="back">Zurück</button>
+        <button class="btn secondary" data-act="river-refresh" ${busy}>${icon('cloud')}${t('Aktualisieren')}</button>
+        <button class="btn secondary" data-act="river-leave" ${busy}>${icon('close')}${t('Kette verlassen')}</button>
+        <button class="btn secondary" data-act="back">${t('Zurück')}</button>
       </div>`,
     );
   }
@@ -325,28 +348,30 @@ export class Menu {
 
   private riverHtml(): string {
     const info = this.riverInfo;
-    if (!info) return this.riverBusy ? '<p class="note">Kette wird geladen …</p>' : '';
-    if (!info.members.length) return '<p class="note">Noch niemand in der Kette.</p>';
+    if (!info) return this.riverBusy ? `<p class="note">${t('Kette wird geladen …')}</p>` : '';
+    if (!info.members.length) return `<p class="note">${t('Noch niemand in der Kette.')}</p>`;
     const now = Date.now();
     const up = activeUpstreamOf(info.members, now);
     const down = activeDownstreamOf(info.members, now);
     const rows = info.members.map((m) => {
-      const role = m === up ? ' · gibt dir Wasser' : m === down ? ' · bekommt dein Wasser' : '';
+      const role = m === up ? ` · ${t('gibt dir Wasser')}` : m === down ? ` · ${t('bekommt dein Wasser')}` : '';
       const fresh = isFresh(m.updatedAt, now);
-      const stand = m.scenarioName ? `${esc(m.scenarioName)} · Tag ${m.day}, Jahr ${m.year} · ${m.population} ${SPECIES[m.species].many}` : 'noch keine Meldung';
-      const age = m.updatedAt > 0 ? ` · ${fresh ? 'spielt gerade' : `zuletzt ${formatSavedAt(m.updatedAt)}`}` : '';
-      return `<div class="board-row river${m.me ? ' me' : ''}"><span class="rank">${m.position + 1}.</span><span class="name">${m.player ? esc(m.player) : 'Ohne Namen'}${m.me ? ' (du)' : ''}</span><small>${stand}${age}${role}</small><span class="pts" title="gemeldeter Abfluss">${fresh ? `${Math.round(m.outflow * 100)} %` : '–'}</span></div>`;
+      const stand = m.scenarioName
+        ? `${esc(tx(m.scenarioName))} · ${t('Tag {day}, Jahr {year}', { day: m.day, year: m.year })} · ${m.population} ${speciesWord(m.species, 'many')}`
+        : t('noch keine Meldung');
+      const age = m.updatedAt > 0 ? ` · ${fresh ? t('spielt gerade') : t('zuletzt {when}', { when: formatSavedAt(m.updatedAt) })}` : '';
+      return `<div class="board-row river${m.me ? ' me' : ''}"><span class="rank">${m.position + 1}.</span><span class="name">${m.player ? esc(m.player) : t('Ohne Namen')}${m.me ? ` ${t('(du)')}` : ''}</span><small>${stand}${age}${role}</small><span class="pts" title="${t('gemeldeter Abfluss')}">${fresh ? `${Math.round(m.outflow * 100)} %` : '–'}</span></div>`;
     });
     const factor = Math.round(factorFrom(info.members, now) * 100);
     const me = info.members.find((m) => m.me);
     const above = me ? info.members.some((m) => m.position < me.position) : false;
     const note = me
       ? up
-        ? `Rechts steht der gemeldete Abfluss, 100 % ist der normale Zufluss der jeweiligen Karte. Von ${up.player ? esc(up.player) : 'oben'} kommen bei dir gerade ${factor} % des normalen Zuflusses an.`
+        ? t('Rechts steht der gemeldete Abfluss, 100 % ist der normale Zufluss der jeweiligen Karte. Von {who} kommen bei dir gerade {n} % des normalen Zuflusses an.', { who: up.player ? esc(up.player) : t('oben'), n: factor })
         : above
-          ? 'Über dir spielt gerade niemand, deine Quellen laufen normal. Wer länger als 15 Minuten nichts meldet, wird übersprungen.'
-          : 'Du stehst ganz oben: deine Quellen laufen normal, dein Abfluss geht an den nächsten Spieler unter dir, der gerade spielt.'
-      : 'Du stehst nicht in dieser Kette. Verlasse sie und tritt mit dem Code neu bei.';
+          ? t('Über dir spielt gerade niemand, deine Quellen laufen normal. Wer länger als 15 Minuten nichts meldet, wird übersprungen.')
+          : t('Du stehst ganz oben: deine Quellen laufen normal, dein Abfluss geht an den nächsten Spieler unter dir, der gerade spielt.')
+      : t('Du stehst nicht in dieser Kette. Verlasse sie und tritt mit dem Code neu bei.');
     return `${rows.join('')}<p class="note">${note}</p>`;
   }
 
@@ -379,16 +404,16 @@ export class Menu {
       const rows = list
         .map((a) => {
           const at = st.unlocked[a.id];
-          return `<div class="ach${at ? ' done' : ''}">${icon(at ? 'medal' : 'lock')}<div><b>${a.title}</b><small>${a.text}${at ? ` Erreicht am ${new Date(at).toLocaleDateString('de-DE')}.` : ''}</small></div></div>`;
+          return `<div class="ach${at ? ' done' : ''}">${icon(at ? 'medal' : 'lock')}<div><b>${t(a.title)}</b><small>${t(a.text)}${at ? ` ${t('Erreicht am {date}.', { date: new Date(at).toLocaleDateString(locale()) })}` : ''}</small></div></div>`;
         })
         .join('');
-      return `<h3 class="ach-group">${GROUP_NAMES[g]}<span>${done} / ${list.length}</span></h3><div class="ach-list">${rows}</div>`;
+      return `<h3 class="ach-group">${t(GROUP_NAMES[g])}<span>${done} / ${list.length}</span></h3><div class="ach-list">${rows}</div>`;
     }).join('');
     this.dialog(
-      'Errungenschaften',
-      `<p class="note">${unlockedCount(st)} von ${ACHIEVEMENT_COUNT} erreicht. Sie gelten für diesen Browser, über alle Spiele hinweg.</p>
+      t('Errungenschaften'),
+      `<p class="note">${t('{done} von {all} erreicht. Sie gelten für diesen Browser, über alle Spiele hinweg.', { done: unlockedCount(st), all: ACHIEVEMENT_COUNT })}</p>
       ${groups}
-      <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+      <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
       'ach-dialog',
     );
   }
@@ -397,7 +422,7 @@ export class Menu {
   toastAchievement(title: string): void {
     const el = document.createElement('div');
     el.className = 'toast ach';
-    el.innerHTML = `${icon('medal')}<span><small>Errungenschaft</small><b>${esc(title)}</b></span>`;
+    el.innerHTML = `${icon('medal')}<span><small>${t('Errungenschaft')}</small><b>${esc(t(title))}</b></span>`;
     this.toasts.appendChild(el);
     setTimeout(() => el.remove(), 6000);
   }
@@ -410,20 +435,20 @@ export class Menu {
     const running = cur !== null && cur.key === key;
     const scorePart = cur
       ? cur.submitted
-        ? `<p class="note">Deine Wertung von ${cur.score} Punkten steht in der Bestenliste.</p>`
+        ? `<p class="note">${t('Deine Wertung von {n} Punkten steht in der Bestenliste.', { n: cur.score })}</p>`
         : this.dailyRow(cur)
       : `<div class="daily-row">${nameInput(this.cb.getName())}</div>`;
     this.dialog(
-      'Tageskarte',
-      `<p class="note">Jeden Tag ein neues Tal, für alle Spieler dasselbe. Es zählt, wie lange der Clan durchhält und wie groß er wird: 10 Punkte je überstandenem Tag und 5 je lebendem Otter. Nur die beste Wertung des Tages zählt.</p>
+      t('Tageskarte'),
+      `<p class="note">${t('Jeden Tag ein neues Tal, für alle Spieler dasselbe. Es zählt, wie lange der Clan durchhält und wie groß er wird: 10 Punkte je überstandenem Tag und 5 je lebendem Otter. Nur die beste Wertung des Tages zählt.')}</p>
       <div class="slot">
-        <div class="slot-info"><b>Karte vom ${dailyDateText(key)}</b><small>${running && cur ? `${cur.population > 0 ? 'Läuft gerade' : 'Vorbei'}: ${cur.score} Punkte nach ${cur.days} ${cur.days === 1 ? 'Tag' : 'Tagen'}.` : 'Ein Tal mit zufälliger Form, der Jahreslauf wie im Ottertal.'}</small></div>
-        <button class="btn" data-act="daily-play">${icon('play')}${running ? 'Neu starten' : 'Spielen'}</button>
+        <div class="slot-info"><b>${t('Karte vom {date}', { date: dayText(key) })}</b><small>${running && cur ? t('{state}: {pts} Punkte nach {n} {n|Tag|Tagen}.', { state: cur.population > 0 ? t('Läuft gerade') : t('Vorbei'), pts: cur.score, n: cur.days }) : t('Ein Tal mit zufälliger Form, der Jahreslauf wie im Ottertal.')}</small></div>
+        <button class="btn" data-act="daily-play">${icon('play')}${running ? t('Neu starten') : t('Spielen')}</button>
       </div>
       ${scorePart}
-      <div class="section-title">${icon('trophy')}Bestenliste</div>
+      <div class="section-title">${icon('trophy')}${t('Bestenliste')}</div>
       <div class="board"></div>
-      <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+      <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
     );
     this.loadBoard(key);
     this.renderBoard();
@@ -433,7 +458,7 @@ export class Menu {
   private dailyRow(d: DailyScore): string {
     return `<div class="daily-row">
       ${nameInput(this.cb.getName())}
-      <button class="btn" data-act="daily-submit" ${this.dailyBusy ? 'disabled' : ''}>${icon('trophy')}Wertung abgeben: ${d.score} Punkte</button>
+      <button class="btn" data-act="daily-submit" ${this.dailyBusy ? 'disabled' : ''}>${icon('trophy')}${t('Wertung abgeben: {n} Punkte', { n: d.score })}</button>
     </div>`;
   }
 
@@ -462,18 +487,18 @@ export class Menu {
   }
 
   private boardHtml(): string {
-    if (this.boardBusy) return '<p class="note">Bestenliste wird geladen …</p>';
-    if (this.boardError) return `<p class="note">Bestenliste nicht erreichbar: ${esc(this.boardError)}</p>`;
+    if (this.boardBusy) return `<p class="note">${t('Bestenliste wird geladen …')}</p>`;
+    if (this.boardError) return `<p class="note">${t('Bestenliste nicht erreichbar: {err}', { err: esc(tx(this.boardError)) })}</p>`;
     const b = this.board;
     if (!b) return '';
-    if (!b.rows.length) return '<p class="note">Heute hat noch niemand eine Wertung abgegeben.</p>';
+    if (!b.rows.length) return `<p class="note">${t('Heute hat noch niemand eine Wertung abgegeben.')}</p>`;
     const rows = b.rows.map(
       (r, i) =>
-        `<div class="board-row${r.me ? ' me' : ''}"><span class="rank">${i + 1}.</span><span class="name">${esc(r.name)}</span><small>${r.days} ${r.days === 1 ? 'Tag' : 'Tage'} · ${r.population} Otter</small><span class="pts">${r.score}</span></div>`,
+        `<div class="board-row${r.me ? ' me' : ''}"><span class="rank">${i + 1}.</span><span class="name">${esc(r.name)}</span><small>${t('{n} {n|Tag|Tage} · {pop} {pop|Otter|Otter}', { n: r.days, pop: r.population })}</small><span class="pts">${r.score}</span></div>`,
     );
     const mine = b.me
-      ? `<p class="note">Dein Platz: ${b.me.rank} von ${b.total} mit ${b.me.score} Punkten.</p>`
-      : `<p class="note">${b.total} ${b.total === 1 ? 'Spieler hat' : 'Spieler haben'} heute eine Wertung abgegeben.</p>`;
+      ? `<p class="note">${t('Dein Platz: {rank} von {total} mit {n} Punkten.', { rank: b.me.rank, total: b.total, n: b.me.score })}</p>`
+      : `<p class="note">${t('{n} {n|Spieler hat|Spieler haben} heute eine Wertung abgegeben.', { n: b.total })}</p>`;
     return rows.join('') + mine;
   }
 
@@ -488,7 +513,7 @@ export class Menu {
     const input = this.root.querySelector('.player-name') as HTMLInputElement | null;
     const name = (input ? input.value : this.cb.getName()).trim().slice(0, 20);
     if (!name) {
-      this.toast('Bitte zuerst einen Namen eingeben.', true);
+      this.toast(t('Bitte zuerst einen Namen eingeben.'), true);
       input?.focus();
       return;
     }
@@ -500,12 +525,12 @@ export class Menu {
       .then((r) => {
         this.toast(
           r.improved
-            ? `Wertung abgegeben: ${r.score} Punkte, Platz ${r.rank} von ${r.total}.`
-            : `Deine beste Wertung heute bleibt ${r.score} Punkte, Platz ${r.rank} von ${r.total}.`,
+            ? t('Wertung abgegeben: {n} Punkte, Platz {rank} von {total}.', { n: r.score, rank: r.rank, total: r.total })
+            : t('Deine beste Wertung heute bleibt {n} Punkte, Platz {rank} von {total}.', { n: r.score, rank: r.rank, total: r.total }),
         );
         this.board = null;
       })
-      .catch((err: Error) => this.toast(`Bestenliste: ${err.message}`, true))
+      .catch((err: Error) => this.toast(`${t('Bestenliste')}: ${tx(err.message)}`, true))
       .finally(() => {
         this.dailyBusy = false;
         this.refreshDaily();
@@ -525,30 +550,30 @@ export class Menu {
     const maps = this.cb.listMaps();
     const rows = maps.map(
       (m) => `<div class="slot">
-        <div class="slot-info"><b>${esc(m.name)}</b><small>${m.author ? `von ${esc(m.author)} · ` : ''}${goalText(m.goal)}${m.code ? ` · Code ${m.code}` : ''}</small></div>
-        <button class="btn" data-act="map-play" data-id="${esc(m.id)}">${icon('play')}Spielen</button>
-        <button class="btn secondary" data-act="map-edit" data-id="${esc(m.id)}">${icon('editor')}Bearbeiten</button>
-        <button class="btn secondary" data-act="map-delete" data-id="${esc(m.id)}" title="Löschen">${icon('close')}</button>
+        <div class="slot-info"><b>${esc(tx(m.name))}</b><small>${m.author ? `${t('von {name}', { name: esc(m.author) })} · ` : ''}${goalLabel(m.goal)}${m.code ? ` · ${t('Code')} ${m.code}` : ''}</small></div>
+        <button class="btn" data-act="map-play" data-id="${esc(m.id)}">${icon('play')}${t('Spielen')}</button>
+        <button class="btn secondary" data-act="map-edit" data-id="${esc(m.id)}">${icon('editor')}${t('Bearbeiten')}</button>
+        <button class="btn secondary" data-act="map-delete" data-id="${esc(m.id)}" title="${t('Löschen')}">${icon('close')}</button>
       </div>`,
     );
     this.dialog(
-      'Karteneditor',
-      `<p class="note">Baut eigene Täler mit Quellen, Abfluss und Startlager, spielt sie Probe und teilt sie mit einem Code aus sechs Zeichen.</p>
-      <div class="section-title">${icon('editor')}Neue Karte</div>
+      t('Karteneditor'),
+      `<p class="note">${t('Baut eigene Täler mit Quellen, Abfluss und Startlager, spielt sie Probe und teilt sie mit einem Code aus sechs Zeichen.')}</p>
+      <div class="section-title">${icon('editor')}${t('Neue Karte')}</div>
       <div class="daily-row">
-        <label>Zufallstal, Karte <input class="map-seed" type="number" min="1" max="999999" value="${this.seed}"></label>
-        <button class="btn" data-act="map-new-random">${icon('editor')}Tal erzeugen</button>
-        <button class="btn secondary" data-act="map-new-flat">Flache Karte</button>
+        <label>${t('Zufallstal, Karte')} <input class="map-seed" type="number" min="1" max="999999" value="${this.seed}"></label>
+        <button class="btn" data-act="map-new-random">${icon('editor')}${t('Tal erzeugen')}</button>
+        <button class="btn secondary" data-act="map-new-flat">${t('Flache Karte')}</button>
       </div>
-      <div class="section-title">${icon('save')}Meine Karten</div>
-      ${rows.length ? rows.join('') : '<p class="note">Noch keine eigene Karte. Im Editor unter Menü speichern.</p>'}
-      <div class="section-title">${icon('cloud')}Geteilte Karten</div>
+      <div class="section-title">${icon('save')}${t('Meine Karten')}</div>
+      ${rows.length ? rows.join('') : `<p class="note">${t('Noch keine eigene Karte. Im Editor unter Menü speichern.')}</p>`}
+      <div class="section-title">${icon('cloud')}${t('Geteilte Karten')}</div>
       <div class="daily-row">
-        <label>Code <input class="map-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters"></label>
-        <button class="btn" data-act="map-code-load" ${this.mapBusy ? 'disabled' : ''}>${icon('cloud')}Laden und spielen</button>
+        <label>${t('Code')} <input class="map-code" type="text" maxlength="6" placeholder="ABC123" autocapitalize="characters"></label>
+        <button class="btn" data-act="map-code-load" ${this.mapBusy ? 'disabled' : ''}>${icon('cloud')}${t('Laden und spielen')}</button>
       </div>
       <div class="board"></div>
-      <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+      <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
     );
     this.loadShared();
     this.renderShared();
@@ -578,16 +603,16 @@ export class Menu {
   }
 
   private sharedHtml(): string {
-    if (this.sharedBusy) return '<p class="note">Geteilte Karten werden geladen …</p>';
-    if (this.sharedError) return `<p class="note">Geteilte Karten nicht erreichbar: ${esc(this.sharedError)}</p>`;
+    if (this.sharedBusy) return `<p class="note">${t('Geteilte Karten werden geladen …')}</p>`;
+    if (this.sharedError) return `<p class="note">${t('Geteilte Karten nicht erreichbar: {err}', { err: esc(tx(this.sharedError)) })}</p>`;
     const list = this.shared;
     if (!list) return '';
-    if (!list.length) return '<p class="note">Noch keine geteilte Karte. Deine kann die erste sein.</p>';
+    if (!list.length) return `<p class="note">${t('Noch keine geteilte Karte. Deine kann die erste sein.')}</p>`;
     return list
       .map(
         (m) => `<div class="slot">
-        <div class="slot-info"><b>${esc(m.name)}</b><small>Code ${m.code}${m.author ? ` · von ${esc(m.author)}` : ''} · ${m.plays} mal gespielt · ${formatSavedAt(m.createdAt)}</small></div>
-        <button class="btn secondary" data-act="map-shared-play" data-code="${m.code}" ${this.mapBusy ? 'disabled' : ''}>${icon('play')}Spielen</button>
+        <div class="slot-info"><b>${esc(tx(m.name))}</b><small>${t('Code')} ${m.code}${m.author ? ` · ${t('von {name}', { name: esc(m.author) })}` : ''} · ${t('{n} mal gespielt', { n: m.plays })} · ${formatSavedAt(m.createdAt)}</small></div>
+        <button class="btn secondary" data-act="map-shared-play" data-code="${m.code}" ${this.mapBusy ? 'disabled' : ''}>${icon('play')}${t('Spielen')}</button>
       </div>`,
       )
       .join('');
@@ -602,32 +627,32 @@ export class Menu {
     const see = goal?.kind === 'stausee' ? goal : { cells: 60, depth: 2, days: 2, population: 12 };
     const link = m?.code ? `${location.origin}${location.pathname}?code=${m.code}` : '';
     this.dialog(
-      'Karte speichern',
+      t('Karte speichern'),
       `<div class="form">
-        <label>Name <input class="map-name" type="text" maxlength="${MAP_NAME_MAX}" value="${esc(m?.name ?? '')}" placeholder="Mein Tal"></label>
-        <label>Autor <input class="map-author" type="text" maxlength="${AUTHOR_MAX}" value="${esc(m?.author || this.cb.getName())}" placeholder="Dein Name"></label>
-        <label>Ziel <select class="map-goal">
-          <option value="none" ${kind === 'none' ? 'selected' : ''}>Kein Ziel, freies Spiel</option>
-          <option value="clan" ${kind === 'clan' ? 'selected' : ''}>Clan: so viele Otter bis zu einem Jahr</option>
-          <option value="stausee" ${kind === 'stausee' ? 'selected' : ''}>Stausee: einen See so viele Tage halten</option>
+        <label>${t('Name')} <input class="map-name" type="text" maxlength="${MAP_NAME_MAX}" value="${esc(m?.name ?? '')}" placeholder="${t('Mein Tal')}"></label>
+        <label>${t('Autor')} <input class="map-author" type="text" maxlength="${AUTHOR_MAX}" value="${esc(m?.author || this.cb.getName())}" placeholder="${t('Dein Name')}"></label>
+        <label>${t('Ziel')} <select class="map-goal">
+          <option value="none" ${kind === 'none' ? 'selected' : ''}>${t('Kein Ziel, freies Spiel')}</option>
+          <option value="clan" ${kind === 'clan' ? 'selected' : ''}>${t('Clan: so viele Otter bis zu einem Jahr')}</option>
+          <option value="stausee" ${kind === 'stausee' ? 'selected' : ''}>${t('Stausee: einen See so viele Tage halten')}</option>
         </select></label>
         <div class="goal-fields clan${kind === 'clan' ? '' : ' hidden'}">
-          <label>Otter <input class="g-pop" type="number" min="1" max="500" value="${clan.population}"></label>
-          <label>Jahr <input class="g-year" type="number" min="1" max="20" value="${clan.year}"></label>
+          <label>${cap(speciesWord('otter', 'many'))} <input class="g-pop" type="number" min="1" max="500" value="${clan.population}"></label>
+          <label>${t('Jahr')} <input class="g-year" type="number" min="1" max="20" value="${clan.year}"></label>
         </div>
         <div class="goal-fields stausee${kind === 'stausee' ? '' : ' hidden'}">
-          <label>Zellen <input class="g-cells" type="number" min="1" max="5000" value="${see.cells}"></label>
-          <label>Tiefe <input class="g-depth" type="number" min="0.5" max="8" step="0.5" value="${see.depth}"></label>
-          <label>Tage <input class="g-days" type="number" min="1" max="30" value="${see.days}"></label>
-          <label>Otter <input class="g-spop" type="number" min="0" max="500" value="${see.population}"></label>
+          <label>${t('Zellen')} <input class="g-cells" type="number" min="1" max="5000" value="${see.cells}"></label>
+          <label>${t('Tiefe')} <input class="g-depth" type="number" min="0.5" max="8" step="0.5" value="${see.depth}"></label>
+          <label>${t('Tage')} <input class="g-days" type="number" min="1" max="30" value="${see.days}"></label>
+          <label>${cap(speciesWord('otter', 'many'))} <input class="g-spop" type="number" min="0" max="500" value="${see.population}"></label>
         </div>
       </div>
-      ${m?.code ? `<p class="note">Geteilt mit dem Code <b class="code">${m.code}</b><br>${esc(link)}</p>` : '<p class="note">Speichern legt die Karte in diesem Browser ab. Teilen lädt sie hoch und gibt einen Code, den andere eingeben können (anonymes Konto, ohne Anmeldung).</p>'}
+      ${m?.code ? `<p class="note">${t('Geteilt mit dem Code <b class="code">{code}</b>', { code: m.code })}<br>${esc(link)}</p>` : `<p class="note">${t('Speichern legt die Karte in diesem Browser ab. Teilen lädt sie hoch und gibt einen Code, den andere eingeben können (anonymes Konto, ohne Anmeldung).')}</p>`}
       <div class="btn-row">
-        <button class="btn" data-act="map-store" ${this.mapBusy ? 'disabled' : ''}>${icon('save')}Speichern</button>
-        <button class="btn secondary" data-act="map-share" ${this.mapBusy ? 'disabled' : ''}>${icon('cloud')}${m?.code ? 'Nochmal teilen' : 'Teilen'}</button>
-        <button class="btn secondary" data-act="map-test" ${this.mapBusy ? 'disabled' : ''}>${icon('play')}Probespiel</button>
-        <button class="btn secondary" data-act="editor-back">Zurück zum Editor</button>
+        <button class="btn" data-act="map-store" ${this.mapBusy ? 'disabled' : ''}>${icon('save')}${t('Speichern')}</button>
+        <button class="btn secondary" data-act="map-share" ${this.mapBusy ? 'disabled' : ''}>${icon('cloud')}${m?.code ? t('Nochmal teilen') : t('Teilen')}</button>
+        <button class="btn secondary" data-act="map-test" ${this.mapBusy ? 'disabled' : ''}>${icon('play')}${t('Probespiel')}</button>
+        <button class="btn secondary" data-act="editor-back">${t('Zurück zum Editor')}</button>
       </div>`,
     );
   }
@@ -636,7 +661,7 @@ export class Menu {
   private readMapForm(): { name: string; author: string; goal: Goal | null } | null {
     const val = (cls: string) => (this.root.querySelector(cls) as HTMLInputElement | HTMLSelectElement | null)?.value ?? '';
     const num = (cls: string) => Number(val(cls));
-    const name = val('.map-name').trim().slice(0, MAP_NAME_MAX) || 'Eigene Karte';
+    const name = val('.map-name').trim().slice(0, MAP_NAME_MAX) || t('Eigene Karte');
     const author = val('.map-author').trim().slice(0, AUTHOR_MAX);
     const kind = val('.map-goal');
     const raw =
@@ -647,7 +672,7 @@ export class Menu {
           : null;
     const goal = validateGoal(raw);
     if (goal === undefined) {
-      this.toast('Das Ziel passt nicht: Otter 1 bis 500, Jahr 1 bis 20, Zellen 1 bis 5000, Tiefe 0,5 bis 8, Tage 1 bis 30.', true);
+      this.toast(t('Das Ziel passt nicht: Otter 1 bis 500, Jahr 1 bis 20, Zellen 1 bis 5000, Tiefe 0,5 bis 8, Tage 1 bis 30.'), true);
       return null;
     }
     return { name, author, goal };
@@ -663,7 +688,7 @@ export class Menu {
     if (prev?.code) map.code = prev.code;
     if (form.author && !this.cb.getName()) this.cb.setName(form.author);
     if (!this.cb.onMapStore(map)) {
-      this.toast('Kein Platz mehr: höchstens 24 Karten im Browser. Bitte eine löschen.', true);
+      this.toast(t('Kein Platz mehr: höchstens 24 Karten im Browser. Bitte eine löschen.'), true);
       return null;
     }
     return map;
@@ -683,7 +708,7 @@ export class Menu {
       .catch((err: Error) => {
         this.mapBusy = false;
         this.setMapButtons(true);
-        this.toast(`Karte: ${err.message}`, true);
+        this.toast(`${t('Karte')}: ${tx(err.message)}`, true);
       });
   }
 
@@ -699,7 +724,7 @@ export class Menu {
   private playCode(raw: string): void {
     const code = normalizeCode(raw);
     if (!isMapCode(code)) {
-      this.toast('Ein Code hat sechs Zeichen, zum Beispiel ABC123.', true);
+      this.toast(t('Ein Code hat sechs Zeichen, zum Beispiel ABC123.'), true);
       return;
     }
     this.mapAction(async () => {
@@ -732,35 +757,35 @@ export class Menu {
     const rows = LOCAL_SLOTS.map((slot) => {
       const e = local.find((x) => x.slot === slot);
       return `<div class="slot">
-        <div class="slot-info"><b>${slotLabel(slot)}</b><small>${metaText(e)}</small></div>
-        ${slot !== 'auto' ? `<button class="btn" data-act="save-local" data-slot="${slot}" ${canSave ? '' : 'disabled'}>Speichern</button>` : ''}
-        <button class="btn secondary" data-act="load-local" data-slot="${slot}" ${e ? '' : 'disabled'}>Laden</button>
-        <button class="btn secondary" data-act="delete-local" data-slot="${slot}" ${e ? '' : 'disabled'} title="Löschen">${icon('close')}</button>
+        <div class="slot-info"><b>${tx(slotLabel(slot))}</b><small>${metaText(e)}</small></div>
+        ${slot !== 'auto' ? `<button class="btn" data-act="save-local" data-slot="${slot}" ${canSave ? '' : 'disabled'}>${t('Speichern')}</button>` : ''}
+        <button class="btn secondary" data-act="load-local" data-slot="${slot}" ${e ? '' : 'disabled'}>${t('Laden')}</button>
+        <button class="btn secondary" data-act="delete-local" data-slot="${slot}" ${e ? '' : 'disabled'} title="${t('Löschen')}">${icon('close')}</button>
       </div>`;
     });
     let cloud: string;
     if (!this.cloudConnected) {
-      cloud = `<p class="note">Spielstände in der Cloud lassen sich auf einem anderen Gerät weiterspielen. Es wird ein anonymes Konto angelegt, ohne Anmeldung.</p>
-        <button class="btn" data-act="cloud-connect" ${this.cloudBusy ? 'disabled' : ''}>${icon('cloud')}Mit der Cloud verbinden</button>`;
+      cloud = `<p class="note">${t('Spielstände in der Cloud lassen sich auf einem anderen Gerät weiterspielen. Es wird ein anonymes Konto angelegt, ohne Anmeldung.')}</p>
+        <button class="btn" data-act="cloud-connect" ${this.cloudBusy ? 'disabled' : ''}>${icon('cloud')}${t('Mit der Cloud verbinden')}</button>`;
     } else {
       cloud = CLOUD_SLOTS.map((n) => {
         const e = this.cloudSaves.find((x) => x.slot === `cloud:${n}`);
         return `<div class="slot">
           <div class="slot-info"><b>Cloud ${n}</b><small>${metaText(e)}</small></div>
-          <button class="btn" data-act="cloud-up" data-slot="${n}" ${canSave && !this.cloudBusy ? '' : 'disabled'}>Hochladen</button>
-          <button class="btn secondary" data-act="cloud-down" data-slot="${n}" ${e && !this.cloudBusy ? '' : 'disabled'}>Laden</button>
-          <button class="btn secondary" data-act="cloud-delete" data-slot="${n}" ${e && !this.cloudBusy ? '' : 'disabled'} title="Löschen">${icon('close')}</button>
+          <button class="btn" data-act="cloud-up" data-slot="${n}" ${canSave && !this.cloudBusy ? '' : 'disabled'}>${t('Hochladen')}</button>
+          <button class="btn secondary" data-act="cloud-down" data-slot="${n}" ${e && !this.cloudBusy ? '' : 'disabled'}>${t('Laden')}</button>
+          <button class="btn secondary" data-act="cloud-delete" data-slot="${n}" ${e && !this.cloudBusy ? '' : 'disabled'} title="${t('Löschen')}">${icon('close')}</button>
         </div>`;
       }).join('');
     }
     this.dialog(
-      'Spielstände',
-      `<div class="section-title">${icon('save')}In diesem Browser</div>
+      t('Spielstände'),
+      `<div class="section-title">${icon('save')}${t('In diesem Browser')}</div>
       ${rows.join('')}
-      <p class="note">Der Platz "Automatisch" wird jeden Spieltag überschrieben.</p>
+      <p class="note">${t('Der Platz "Automatisch" wird jeden Spieltag überschrieben.')}</p>
       <div class="section-title">${icon('cloud')}Cloud</div>
       ${cloud}
-      <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+      <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
     );
   }
 
@@ -768,22 +793,23 @@ export class Menu {
     this.view = 'settings';
     const s = this.cb.getSettings();
     this.dialog(
-      'Einstellungen',
-      `<label class="setting"><span>Miniatur-Unschärfe und Farbstimmung (Tilt-Shift)<br><small class="note">Ausschalten, wenn das Bild ruckelt.</small></span><input type="checkbox" data-setting="tiltShift" ${s.tiltShift ? 'checked' : ''}></label>
-      <label class="setting"><span>Schatten</span><input type="checkbox" data-setting="shadows" ${s.shadows ? 'checked' : ''}></label>
-      <label class="setting"><span>Lautstärke<br><small class="note">Wasser, Regen, Bauen und Meldungen. Ganz links ist aus.</small></span><span class="range">${icon('sound')}<input type="range" min="0" max="100" step="5" data-setting="volume" value="${Math.round(s.volume * 100)}"></span></label>
-      <div class="btn-row"><button class="btn secondary" data-act="back">Zurück</button></div>`,
+      t('Einstellungen'),
+      `<div class="setting"><span>Language / Sprache</span>${langSwitch()}</div>
+      <label class="setting"><span>${t('Miniatur-Unschärfe und Farbstimmung (Tilt-Shift)')}<br><small class="note">${t('Ausschalten, wenn das Bild ruckelt.')}</small></span><input type="checkbox" data-setting="tiltShift" ${s.tiltShift ? 'checked' : ''}></label>
+      <label class="setting"><span>${t('Schatten')}</span><input type="checkbox" data-setting="shadows" ${s.shadows ? 'checked' : ''}></label>
+      <label class="setting"><span>${t('Lautstärke')}<br><small class="note">${t('Wasser, Regen, Bauen und Meldungen. Ganz links ist aus.')}</small></span><span class="range">${icon('sound')}<input type="range" min="0" max="100" step="5" data-setting="volume" value="${Math.round(s.volume * 100)}"></span></label>
+      <div class="btn-row"><button class="btn secondary" data-act="back">${t('Zurück')}</button></div>`,
     );
   }
 
   showIntro(s: Scenario): void {
     this.view = 'intro';
     this.dialog(
-      s.name,
-      `${s.intro.map((p) => `<p>${p}</p>`).join('')}
-      <p><b>Ziel:</b> ${goalText(s.goal)}${s.minutes ? ` (etwa ${s.minutes} Minuten)` : ''}</p>
-      ${s.hint ? `<p class="note"><b>Tipp:</b> ${s.hint}</p>` : ''}
-      <div class="btn-row"><button class="btn" data-act="resume">${icon('play')}Los geht's</button></div>`,
+      esc(tx(s.name)),
+      `${s.intro.map((p) => `<p>${tx(p)}</p>`).join('')}
+      <p><b>${t('Ziel')}:</b> ${goalLabel(s.goal, speciesOf(s))}${s.minutes ? ` ${t('(etwa {n} Minuten)', { n: s.minutes })}` : ''}</p>
+      ${s.hint ? `<p class="note"><b>${t('Tipp')}:</b> ${t(s.hint)}</p>` : ''}
+      <div class="btn-row"><button class="btn" data-act="resume">${icon('play')}${t("Los geht's")}</button></div>`,
       '',
       false,
     );
@@ -797,36 +823,54 @@ export class Menu {
     const goal = stats.goal;
     const daily = stats.scenario === DAILY_ID ? this.cb.dailyScore() : null;
     const sp = SPECIES[stats.species];
+    const one = speciesWord(sp, 'one');
+    const many = speciesWord(sp, 'many');
+    const title = speciesWord(sp, 'title');
     const lostText = daily
-      ? `Der letzte ${sp.one} ist gestorben. ${daily.days} ${daily.days === 1 ? 'Tag' : 'Tage'} überstanden, das sind ${daily.score} Punkte.${daily.submitted ? ' Die Wertung steht in der Bestenliste.' : ' Gib die Wertung ab, dann zählt sie in der Bestenliste.'}`
-      : `Der letzte ${sp.one} ist gestorben. ${sp.lostHint}`;
+      ? `${t('Der letzte {one} ist gestorben.', { one })} ${t('{n} {n|Tag|Tage} überstanden, das sind {pts} Punkte.', { n: daily.days, pts: daily.score })} ${daily.submitted ? t('Die Wertung steht in der Bestenliste.') : t('Gib die Wertung ab, dann zählt sie in der Bestenliste.')}`
+      : `${t('Der letzte {one} ist gestorben.', { one })} ${speciesWord(sp, 'lostHint')}`;
     const wonText =
       goal?.kind === 'stausee'
-        ? `Der See in der Schlucht hält, ${stats.population} ${sp.many} leben an seinem Ufer. Ihr könnt weiterspielen oder zur nächsten Karte gehen.`
-        : `${sp.title} hat sich im Tal behauptet: ${stats.population} ${sp.many} leben im Jahr ${stats.season.year}. Ihr könnt weiterspielen und die Siedlung noch größer machen.`;
+        ? t('Der See in der Schlucht hält, {n} {many} leben an seinem Ufer. Ihr könnt weiterspielen oder zur nächsten Karte gehen.', { n: stats.population, many })
+        : t('{title} hat sich im Tal behauptet: {n} {many} leben im Jahr {year}. Ihr könnt weiterspielen und die Siedlung noch größer machen.', { title, n: stats.population, many, year: stats.season.year });
     const rows = [
-      ['Tage überstanden', String(stats.season.day - 1)],
-      [sp.many, String(stats.population)],
-      ['Geburten', String(stats.births)],
-      ['Todesfälle', String(stats.deaths)],
-      ['Vom Hochwasser verloren', `${stats.lostToFlood} Gebäude`],
-      ['Zufriedenheit', `${Math.round(stats.mood * 100)} %`],
+      [t('Tage überstanden'), String(stats.season.day - 1)],
+      [cap(many), String(stats.population)],
+      [t('Geburten'), String(stats.births)],
+      [t('Todesfälle'), String(stats.deaths)],
+      [t('Vom Hochwasser verloren'), t('{n} Gebäude', { n: stats.lostToFlood })],
+      [t('Zufriedenheit'), `${Math.round(stats.mood * 100)} %`],
     ];
-    if (daily) rows.unshift(['Wertung', `${daily.score} Punkte`]);
+    if (daily) rows.unshift([t('Wertung'), t('{n} Punkte', { n: daily.score })]);
     this.dialog(
-      won ? 'Ziel erreicht' : `${sp.title} ist ausgelöscht`,
+      won ? t('Ziel erreicht') : t('{title} ist ausgelöscht', { title }),
       `<p>${won ? wonText : lostText}</p>
       <div class="end-stats">${rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>
       ${daily && !daily.submitted ? this.dailyRow(daily) : ''}
       <div class="btn-row">
-        ${next ? `<button class="btn" data-act="play" data-id="${next.id}">${icon('trophy')}Nächste Karte: ${next.name}</button>` : ''}
-        ${won ? `<button class="btn${next ? ' secondary' : ''}" data-act="resume">${icon('play')}Weiterspielen</button>` : `<button class="btn" data-act="retry">${icon('play')}Nochmal versuchen</button>`}
-        ${daily ? `<button class="btn secondary" data-act="daily-board">${icon('trophy')}Bestenliste</button>` : ''}
-        <button class="btn secondary" data-act="main">${icon('menu')}Hauptmenü</button>
+        ${next ? `<button class="btn" data-act="play" data-id="${next.id}">${icon('trophy')}${t('Nächste Karte: {name}', { name: t(next.name) })}</button>` : ''}
+        ${won ? `<button class="btn${next ? ' secondary' : ''}" data-act="resume">${icon('play')}${t('Weiterspielen')}</button>` : `<button class="btn" data-act="retry">${icon('play')}${t('Nochmal versuchen')}</button>`}
+        ${daily ? `<button class="btn secondary" data-act="daily-board">${icon('trophy')}${t('Bestenliste')}</button>` : ''}
+        <button class="btn secondary" data-act="main">${icon('menu')}${t('Hauptmenü')}</button>
       </div>`,
       '',
       won,
     );
+  }
+
+  /** Sprache gewechselt: die offene Ansicht neu aufbauen */
+  relocalize(): void {
+    switch (this.view) {
+      case 'start':
+        this.showStart();
+        break;
+      case 'settings':
+        this.showSettings();
+        break;
+      case 'menu':
+        this.showMenu(this.lastMenuStats);
+        break;
+    }
   }
 
   /** Liste der Spielstände neu aufbauen, wenn sie gerade zu sehen ist */
@@ -852,6 +896,9 @@ export class Menu {
     const act = btn.dataset.act!;
     const slot = btn.dataset.slot ?? '';
     switch (act) {
+      case 'lang':
+        this.cb.onLang(btn.dataset.lang === 'de' ? 'de' : 'en');
+        break;
       case 'close':
       case 'resume':
         this.hide();
@@ -905,7 +952,7 @@ export class Menu {
       case 'map-store':
         this.mapAction(async () => {
           const map = await this.storeMap();
-          if (map) this.toast(`Karte "${map.name}" gespeichert.`);
+          if (map) this.toast(t('Karte "{name}" gespeichert.', { name: map.name }));
           return !!map;
         });
         break;
@@ -914,7 +961,7 @@ export class Menu {
           const map = await this.storeMap();
           if (!map) return false;
           const code = await this.cb.onMapShare(map);
-          this.toast(`Geteilt. Der Code ist ${code}.`);
+          this.toast(t('Geteilt. Der Code ist {code}.', { code }));
           return true;
         });
         break;
@@ -927,7 +974,7 @@ export class Menu {
             const prev = this.cb.editing();
             if (prev) {
               map = { ...prev, ...(await this.cb.onMapExport()) };
-              if (!this.cb.onMapStore(map)) this.toast('Die Karte konnte nicht abgelegt werden: höchstens 24 Karten im Browser.', true);
+              if (!this.cb.onMapStore(map)) this.toast(t('Die Karte konnte nicht abgelegt werden: höchstens 24 Karten im Browser.'), true);
             }
           }
           if (map) this.cb.onPlayMap(map);
@@ -956,7 +1003,7 @@ export class Menu {
         this.saveNameInput();
         const name = ((this.root.querySelector('.river-name') as HTMLInputElement | null)?.value ?? '').trim().slice(0, 40);
         if (!name) {
-          this.riverError = 'Die Kette braucht einen Namen.';
+          this.riverError = t('Die Kette braucht einen Namen.');
           this.showRiver();
           break;
         }
@@ -967,7 +1014,7 @@ export class Menu {
         this.saveNameInput();
         const code = normalizeCode((this.root.querySelector('.river-code') as HTMLInputElement | null)?.value ?? '');
         if (!isMapCode(code)) {
-          this.riverError = 'Ein Code hat sechs Zeichen, zum Beispiel ABC234.';
+          this.riverError = t('Ein Code hat sechs Zeichen, zum Beispiel ABC234.');
           this.showRiver();
           break;
         }
@@ -1011,7 +1058,7 @@ export class Menu {
         break;
       }
       case 'continue':
-        if (!this.cb.onLoadLocal('auto')) this.toast('Kein Spielstand gefunden.', true);
+        if (!this.cb.onLoadLocal('auto')) this.toast(t('Kein Spielstand gefunden.'), true);
         break;
       case 'saves':
         this.showSaves();
@@ -1026,7 +1073,7 @@ export class Menu {
         this.cb.onSaveLocal(slot);
         break;
       case 'load-local':
-        if (!this.cb.onLoadLocal(slot)) this.toast('Spielstand konnte nicht gelesen werden.', true);
+        if (!this.cb.onLoadLocal(slot)) this.toast(t('Spielstand konnte nicht gelesen werden.'), true);
         break;
       case 'delete-local':
         this.cb.onDeleteLocal(slot);
@@ -1037,22 +1084,22 @@ export class Menu {
           await this.cb.onCloudConnect();
           this.cloudConnected = true;
           this.cloudSaves = await this.cb.onCloudList();
-        }, 'Mit der Cloud verbunden.');
+        }, t('Mit der Cloud verbunden.'));
         break;
       case 'cloud-up':
         this.cloudAction(async () => {
           await this.cb.onCloudUpload(Number(slot));
           this.cloudSaves = await this.cb.onCloudList();
-        }, 'In die Cloud gespeichert.');
+        }, t('In die Cloud gespeichert.'));
         break;
       case 'cloud-down':
-        this.cloudAction(() => this.cb.onCloudDownload(Number(slot)), 'Spielstand aus der Cloud geladen.');
+        this.cloudAction(() => this.cb.onCloudDownload(Number(slot)), t('Spielstand aus der Cloud geladen.'));
         break;
       case 'cloud-delete':
         this.cloudAction(async () => {
           await this.cb.onCloudDelete(Number(slot));
           this.cloudSaves = await this.cb.onCloudList();
-        }, 'Gelöscht.');
+        }, t('Gelöscht.'));
         break;
     }
   }
@@ -1063,7 +1110,7 @@ export class Menu {
     this.refreshSaves();
     run()
       .then(() => this.toast(okText))
-      .catch((err: Error) => this.toast(`Cloud: ${err.message}`, true))
+      .catch((err: Error) => this.toast(`Cloud: ${tx(err.message)}`, true))
       .finally(() => {
         this.cloudBusy = false;
         this.refreshSaves();

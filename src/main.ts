@@ -45,8 +45,10 @@ import SimWorker from './sim/worker?worker';
 import { Hud, messageTone, type Mode } from './ui/hud';
 import { Menu, type DailyScore } from './ui/menu';
 import { Sound } from './ui/sound';
+import { applyDocumentLang, setLang, t, tx } from './i18n';
 
 const params = new URLSearchParams(location.search);
+applyDocumentLang();
 const app = document.getElementById('app')!;
 const settings: Settings = loadSettings();
 if (params.has('flach')) settings.tiltShift = false;
@@ -228,10 +230,10 @@ worker.onmessage = (e: MessageEvent<FromWorker>) => {
       if (msg.editor) {
         menu.hide();
         setSpeed(1);
-        menu.toast('Editor: Boden formen, Quellen und Abfluss setzen. Esc öffnet das Menü zum Speichern.');
+        menu.toast(t('Editor: Boden formen, Quellen und Abfluss setzen. Esc öffnet das Menü zum Speichern.'));
       } else if (msg.loaded) {
         menu.hide();
-        menu.toast('Spielstand geladen.');
+        menu.toast(t('Spielstand geladen.'));
         setSpeed(1);
       } else if (pendingIntro) {
         const sc = pendingIntro;
@@ -365,7 +367,7 @@ function startCustom(map: CustomMap, editor: boolean): void {
 /** Editor mit einem Zufallstal (Seed) oder einer flachen Karte (null) */
 function startEditor(seed: number | null): void {
   const core = seed === null ? flatMap(96, 96) : coreFromData(generateValley(96, 96, seed));
-  startCustom({ id: newMapId(), name: seed === null ? 'Flache Karte' : `Tal ${seed}`, author: loadName(), goal: null, createdAt: Date.now(), ...core }, true);
+  startCustom({ id: newMapId(), name: seed === null ? t('Flache Karte') : t('Tal {n}', { n: seed }), author: loadName(), goal: null, createdAt: Date.now(), ...core }, true);
 }
 
 function requestMap(): Promise<MapCore> {
@@ -434,7 +436,7 @@ function onSaved(slot: string, data: SaveGame, meta: SaveMeta): void {
     return;
   }
   const ok = writeLocalSave(slot, data, meta);
-  if (slot !== 'auto') menu.toast(ok ? `Gespeichert: ${slotLabelFor(slot)}.` : 'Speichern fehlgeschlagen: kein Platz im Browser.', !ok);
+  if (slot !== 'auto') menu.toast(ok ? t('Gespeichert: {slot}.', { slot: tx(slotLabelFor(slot)) }) : t('Speichern fehlgeschlagen: kein Platz im Browser.'), !ok);
   menu.refreshSaves();
 }
 
@@ -464,7 +466,7 @@ function currentDaily(): DailyScore | null {
 
 async function submitDaily(name: string): Promise<DailyResult> {
   const cur = currentDaily();
-  if (!cur) throw new Error('Es läuft kein Spiel auf der Tageskarte.');
+  if (!cur) throw new Error(t('Es läuft kein Spiel auf der Tageskarte.'));
   const before = dailyDone;
   dailyDone = { key: cur.key, score: cur.score };
   try {
@@ -486,8 +488,13 @@ function autoSubmitDaily(): void {
   const name = loadName();
   if (!name || !cloudHasAccount()) return;
   submitDaily(name).then(
-    (r) => menu.toast(r.improved ? `Wertung eingetragen: ${r.score} Punkte, Platz ${r.rank} von ${r.total}.` : `Deine beste Wertung heute bleibt ${r.score} Punkte, Platz ${r.rank}.`),
-    (err: Error) => menu.toast(`Bestenliste: ${err.message}`, true),
+    (r) =>
+      menu.toast(
+        r.improved
+          ? t('Wertung eingetragen: {n} Punkte, Platz {rank} von {total}.', { n: r.score, rank: r.rank, total: r.total })
+          : t('Deine beste Wertung heute bleibt {n} Punkte, Platz {rank}.', { n: r.score, rank: r.rank }),
+      ),
+    (err: Error) => menu.toast(`${t('Bestenliste')}: ${tx(err.message)}`, true),
   );
 }
 
@@ -683,6 +690,11 @@ const menu = new Menu(app, {
   },
   onRiverRefresh: () => riverRefresh(),
   achievements: () => ach,
+  onLang: (lang) => {
+    setLang(lang);
+    menu.relocalize();
+    hud.relocalize();
+  },
   listMaps: () => loadMaps(),
   onEditorNew: (seed) => {
     menu.hide();
@@ -848,7 +860,12 @@ function updatePreview(): void {
     footprint.scale.set(size, size, 1);
     (footprint.material as THREE.MeshBasicMaterial).color.setHex(err ? 0xff4040 : 0x66ff66);
     footprint.visible = true;
-    hud.setHint(err ? `Hier nicht möglich: ${err}.` : `${BUILDINGS[id].name} setzen (${costText(costFor(BUILDINGS[id].cost, SPECIES[currentSpecies].material))}).`, !!err);
+    hud.setHint(
+      err
+        ? t('Hier nicht möglich: {why}.', { why: tx(err) })
+        : t('{name} setzen ({cost}).', { name: t(BUILDINGS[id].name), cost: tx(costText(costFor(BUILDINGS[id].cost, SPECIES[currentSpecies].material))) }),
+      !!err,
+    );
   } else if (mode.kind === 'tool') {
     const x = hoverCell % MAP_W;
     const y = (hoverCell / MAP_W) | 0;
@@ -1008,9 +1025,9 @@ if (params.has('editor')) {
         menu.hide();
         startCustom(map, false);
       },
-      (err: Error) => fallback(`Karte ${code}: ${err.message}`),
+      (err: Error) => fallback(`${t('Karte')} ${code}: ${tx(err.message)}`),
     );
-  } else fallback('Der Code im Link ist ungültig.');
+  } else fallback(t('Der Code im Link ist ungültig.'));
 } else if (params.has('karte') || params.has('seed') || params.has('frei')) {
   const karte = params.get('karte');
   const seed = Number(params.get('seed')) || OTTERTAL.seed;
@@ -1028,17 +1045,17 @@ if (params.has('editor')) {
 hud.setRiver(river ? river.name : null);
 {
   const code = params.has('kette') ? normalizeCode(params.get('kette') ?? '') : '';
-  if (params.has('kette') && !isMapCode(code)) menu.toast('Der Code der Flusskette im Link ist ungültig.', true);
+  if (params.has('kette') && !isMapCode(code)) menu.toast(t('Der Code der Flusskette im Link ist ungültig.'), true);
   if (code && isMapCode(code) && (!river || river.code !== code)) {
     riverJoin(code, loadName()).then(
       (link) => {
         setRiver(link);
         bump('riverJoined');
         if (menu.view === 'start') menu.showStart();
-        menu.toast(`Flusskette „${link.name}“ beigetreten.`);
+        menu.toast(t('Flusskette „{name}“ beigetreten.', { name: link.name }));
         return riverTick();
       },
-      (err: Error) => menu.toast(`Flusskette: ${err.message}`, true),
+      (err: Error) => menu.toast(`${t('Flusskette')}: ${tx(err.message)}`, true),
     );
   } else if (river) riverTick().catch(() => undefined);
 }

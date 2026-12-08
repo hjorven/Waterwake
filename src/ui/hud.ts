@@ -1,12 +1,13 @@
 import { BUILDINGS, CATEGORY_LABEL, DAM_WOOD_PER_LEVEL, DRINK_SPOTS, GATE_WOOD, type BuildingCategory, type BuildingId } from '../data/buildings';
-import { costText, FOODS, GOOD_LABEL, GOODS, type Good } from '../data/goods';
+import { costText, FOODS, GOOD_LABEL, GOODS, type Good, type Stock } from '../data/goods';
 import { EDITOR_SOURCE_RATE } from '../data/custom';
 import { DAILY_ID, dailyScore } from '../data/daily';
-import { goalText } from '../data/maps';
 import { costFor, SPECIES, type Species, type SpeciesDef } from '../data/species';
 import { TECH_ORDER, TECHS, requiredFor, techTable, type TechId } from '../data/tech';
 import type { BuildingSnap, SimStats } from '../sim/protocol';
 import { MAX_DAM, MAX_DIKE, WEATHER_INFO, type Tool, type Weather } from '../sim/world';
+import { locale, t, tx } from '../i18n';
+import { goalLabel, speciesWord } from './words';
 
 export type Mode = { kind: 'select' } | { kind: 'build'; id: BuildingId } | { kind: 'tool'; tool: Tool };
 
@@ -132,97 +133,106 @@ interface Item {
   tech?: TechId;
 }
 
-const WATER_ITEMS: Item[] = [
-  {
-    key: 'damm',
-    label: 'Damm',
-    icon: 'damm',
-    cost: `${DAM_WOOD_PER_LEVEL} Holz je Stufe`,
-    desc: `Hält Wasser komplett zurück, bis zu ${MAX_DAM} Stufen hoch. Ziehen malt eine Linie.`,
-    mode: { kind: 'tool', tool: 'damm' },
-  },
-  {
-    key: 'deich',
-    label: 'Deich',
-    icon: 'deich',
-    cost: 'Erde, kostenlos',
-    desc: `Aufgeschütteter Erdwall bis ${MAX_DIKE} Stufen. Schützt vor Hochwasser, sehr hohes Wasser läuft darüber.`,
-    mode: { kind: 'tool', tool: 'deich' },
-  },
-  {
-    key: 'schleuse',
-    label: 'Schleusentor',
-    icon: 'schleuse',
-    cost: `${GATE_WOOD} Holz`,
-    desc: 'Ein Tor im Damm. Nochmal anklicken öffnet oder schließt es.',
-    mode: { kind: 'tool', tool: 'schleuse' },
-  },
-  {
-    key: 'abreissen',
-    label: 'Abreißen',
-    icon: 'abreissen',
-    cost: 'halbes Holz zurück',
-    desc: 'Entfernt Dämme, Deiche, Tore und Gebäude.',
-    mode: { kind: 'tool', tool: 'abreissen' },
-  },
-];
+/** Wasserbau-Werkzeuge mit Kosten im Baustoff des Volkes (Holz oder Stein) */
+function waterItems(material: Good = 'holz'): Item[] {
+  const good = t(GOOD_LABEL[material]);
+  return [
+    {
+      key: 'damm',
+      label: t('Damm'),
+      icon: 'damm',
+      cost: t('{n} {good} je Stufe', { n: DAM_WOOD_PER_LEVEL, good }),
+      desc: t('Hält Wasser komplett zurück, bis zu {max} Stufen hoch. Ziehen malt eine Linie.', { max: MAX_DAM }),
+      mode: { kind: 'tool', tool: 'damm' },
+    },
+    {
+      key: 'deich',
+      label: t('Deich'),
+      icon: 'deich',
+      cost: t('Erde, kostenlos'),
+      desc: t('Aufgeschütteter Erdwall bis {max} Stufen. Schützt vor Hochwasser, sehr hohes Wasser läuft darüber.', { max: MAX_DIKE }),
+      mode: { kind: 'tool', tool: 'deich' },
+    },
+    {
+      key: 'schleuse',
+      label: t('Schleusentor'),
+      icon: 'schleuse',
+      cost: `${GATE_WOOD} ${good}`,
+      desc: t('Ein Tor im Damm. Nochmal anklicken öffnet oder schließt es.'),
+      mode: { kind: 'tool', tool: 'schleuse' },
+    },
+    {
+      key: 'abreissen',
+      label: t('Abreißen'),
+      icon: 'abreissen',
+      cost: material === 'holz' ? t('halbes Holz zurück') : t('halber {good} zurück', { good }),
+      desc: t('Entfernt Dämme, Deiche, Tore und Gebäude.'),
+      mode: { kind: 'tool', tool: 'abreissen' },
+    },
+  ];
+}
 
-const LAND_ITEMS: Item[] = [
-  {
-    key: 'anheben',
-    label: 'Aufschütten',
-    icon: 'anheben',
-    cost: 'kostenlos',
-    desc: 'Hebt den Boden um eine Stufe. Gut für Terrassen und Rampen.',
-    mode: { kind: 'tool', tool: 'anheben' },
-  },
-  {
-    key: 'absenken',
-    label: 'Sprengen',
-    icon: 'absenken',
-    cost: 'kostenlos',
-    desc: 'Senkt den Boden um eine Stufe. Gräbt Kanäle und Becken.',
-    mode: { kind: 'tool', tool: 'absenken' },
-  },
-  {
-    key: 'select',
-    label: 'Auswählen',
-    icon: 'select',
-    cost: '',
-    desc: 'Gebäude anklicken zeigt Einzelheiten. Rechte Maustaste dreht die Kamera.',
-    mode: { kind: 'select' },
-  },
-];
+function landItems(): Item[] {
+  return [
+    {
+      key: 'anheben',
+      label: t('Aufschütten'),
+      icon: 'anheben',
+      cost: t('kostenlos'),
+      desc: t('Hebt den Boden um eine Stufe. Gut für Terrassen und Rampen.'),
+      mode: { kind: 'tool', tool: 'anheben' },
+    },
+    {
+      key: 'absenken',
+      label: t('Sprengen'),
+      icon: 'absenken',
+      cost: t('kostenlos'),
+      desc: t('Senkt den Boden um eine Stufe. Gräbt Kanäle und Becken.'),
+      mode: { kind: 'tool', tool: 'absenken' },
+    },
+    {
+      key: 'select',
+      label: t('Auswählen'),
+      icon: 'select',
+      cost: '',
+      desc: t('Gebäude anklicken zeigt Einzelheiten. Rechte Maustaste dreht die Kamera.'),
+      mode: { kind: 'select' },
+    },
+  ];
+}
 
 /** Werkzeuge im Karteneditor: Boden formen, Quellen, Abfluss, Startlager */
-const EDITOR_ITEMS: Item[] = [
-  ...LAND_ITEMS.filter((it) => it.key !== 'select'),
-  {
-    key: 'quelle',
-    label: 'Quelle',
-    icon: 'quelle',
-    cost: `${EDITOR_SOURCE_RATE} Wasser je Sekunde`,
-    desc: 'Setzt oder entfernt eine Quelle. Mehrere Zellen nebeneinander geben einen stärkeren Fluss.',
-    mode: { kind: 'tool', tool: 'quelle' },
-  },
-  {
-    key: 'senke',
-    label: 'Abfluss',
-    icon: 'senke',
-    cost: 'am Kartenrand',
-    desc: 'Setzt oder entfernt einen Abfluss, in dem das Wasser die Karte verlässt. Am besten am tiefsten Ende des Flusses.',
-    mode: { kind: 'tool', tool: 'senke' },
-  },
-  {
-    key: 'start',
-    label: 'Startlager',
-    icon: 'ziel',
-    cost: '2 x 2 Felder, eben',
-    desc: 'Legt fest, wo der Clan mit seinem Lager beginnt. Ohne Markierung sucht das Spiel selbst eine Stelle am Fluss.',
-    mode: { kind: 'tool', tool: 'start' },
-  },
-  ...LAND_ITEMS.filter((it) => it.key === 'select'),
-];
+function editorItems(): Item[] {
+  const land = landItems();
+  return [
+    ...land.filter((it) => it.key !== 'select'),
+    {
+      key: 'quelle',
+      label: t('Quelle'),
+      icon: 'quelle',
+      cost: t('{n} Wasser je Sekunde', { n: EDITOR_SOURCE_RATE }),
+      desc: t('Setzt oder entfernt eine Quelle. Mehrere Zellen nebeneinander geben einen stärkeren Fluss.'),
+      mode: { kind: 'tool', tool: 'quelle' },
+    },
+    {
+      key: 'senke',
+      label: t('Abfluss'),
+      icon: 'senke',
+      cost: t('am Kartenrand'),
+      desc: t('Setzt oder entfernt einen Abfluss, in dem das Wasser die Karte verlässt. Am besten am tiefsten Ende des Flusses.'),
+      mode: { kind: 'tool', tool: 'senke' },
+    },
+    {
+      key: 'start',
+      label: t('Startlager'),
+      icon: 'ziel',
+      cost: t('2 x 2 Felder, eben'),
+      desc: t('Legt fest, wo der Clan mit seinem Lager beginnt. Ohne Markierung sucht das Spiel selbst eine Stelle am Fluss.'),
+      mode: { kind: 'tool', tool: 'start' },
+    },
+    ...land.filter((it) => it.key === 'select'),
+  ];
+}
 
 /** Bauliste eines Reiters für das Volk: nur seine Gebäude, Kosten in seinem Baustoff */
 function buildItems(category: BuildingCategory, sp: SpeciesDef): Item[] {
@@ -230,70 +240,79 @@ function buildItems(category: BuildingCategory, sp: SpeciesDef): Item[] {
   return sp.buildings.filter((id) => BUILDINGS[id].category === category).map((id) => {
     const d = BUILDINGS[id];
     const extra: string[] = [];
-    if (d.workers) extra.push(`${d.workers} Arbeiter`);
-    if (d.housing) extra.push(`${d.housing} Betten`);
-    if (d.waterCap) extra.push(`${d.waterCap} Wasser`);
-    if (d.storage) extra.push(`${d.storage} je Ware`);
-    if (d.range) extra.push(`Umkreis ${d.range}`);
-    if (d.powerGen) extra.push(`bis ${fmt(d.powerGen)} Strom`);
-    if (d.powerUse) extra.push(`braucht ${fmt(d.powerUse)} Strom`);
-    if (d.recipe) extra.push(`${d.recipe.inAmount} ${GOOD_LABEL[d.recipe.input]} zu ${d.recipe.outAmount} ${GOOD_LABEL[d.recipe.output]}`);
-    if (d.harvest) extra.push(`${d.harvest.amount} ${GOOD_LABEL[d.harvest.good]} alle ${d.harvest.days} Tage`);
-    if (d.knowledge) extra.push(`${fmt(d.knowledge)} Wissen je Schicht`);
+    if (d.workers) extra.push(t('{n} Arbeiter', { n: d.workers }));
+    if (d.housing) extra.push(t('{n} {n|Bett|Betten}', { n: d.housing }));
+    if (d.waterCap) extra.push(t('{n} Wasser', { n: d.waterCap }));
+    if (d.storage) extra.push(t('{n} je Ware', { n: d.storage }));
+    if (d.range) extra.push(t('Umkreis {n}', { n: d.range }));
+    if (d.powerGen) extra.push(t('bis {n} Strom', { n: fmt(d.powerGen) }));
+    if (d.powerUse) extra.push(t('braucht {n} Strom', { n: fmt(d.powerUse) }));
+    if (d.recipe) extra.push(recipeText(d.recipe.inAmount, d.recipe.input, d.recipe.outAmount, d.recipe.output));
+    if (d.harvest) extra.push(t('{n} {good} alle {days} Tage', { n: d.harvest.amount, good: t(GOOD_LABEL[d.harvest.good]), days: d.harvest.days }));
+    if (d.knowledge) extra.push(t('{n} Wissen je Schicht', { n: fmt(d.knowledge) }));
     const tech = techFor[id];
     return {
       key: id,
-      label: d.name,
+      label: t(d.name),
       icon: id,
-      cost: costText(costFor(d.cost, sp.material)),
-      desc: `${d.desc} ${extra.join(', ')}.${tech ? ` Forschung: ${TECHS[tech].name}.` : ''}`,
+      cost: costLabel(costFor(d.cost, sp.material)),
+      desc: `${t(d.desc)} ${extra.join(', ')}.${tech ? ` ${t('Forschung: {tech}.', { tech: t(TECHS[tech].name) })}` : ''}`,
       mode: { kind: 'build', id },
     };
   });
 }
 
 function researchItems(sp: SpeciesDef): Item[] {
-  return TECH_ORDER.filter((t) => sp.techs.includes(t)).map((t) => {
-    const d = TECHS[t];
-    const need = requiredFor(t, sp.techs);
-    const req = need ? ` Braucht ${TECHS[need].name}.` : '';
+  return TECH_ORDER.filter((tid) => sp.techs.includes(tid)).map((tid) => {
+    const d = TECHS[tid];
+    const need = requiredFor(tid, sp.techs);
+    const req = need ? ` ${t('Braucht {tech}.', { tech: t(TECHS[need].name) })}` : '';
     return {
-      key: `tech:${t}`,
-      label: d.name,
+      key: `tech:${tid}`,
+      label: t(d.name),
       icon: 'wissen',
-      cost: `${d.cost} Wissen`,
-      desc: `${d.desc} Schaltet frei: ${d.unlocks.map((b) => BUILDINGS[b].name).join(', ')}.${req}`,
+      cost: t('{n} Wissen', { n: d.cost }),
+      desc: `${t(d.desc)} ${t('Schaltet frei: {list}.', { list: d.unlocks.map((b) => t(BUILDINGS[b].name)).join(', ') })}${req}`,
       mode: { kind: 'select' },
-      tech: t,
+      tech: tid,
     };
   });
 }
 
-/** Wasserbau-Werkzeuge mit Kosten im Baustoff des Volkes (Holz oder Stein) */
-function waterItems(material: Good): Item[] {
-  if (material === 'holz') return WATER_ITEMS;
-  return WATER_ITEMS.map((it) => ({ ...it, cost: it.key === 'abreissen' ? `halber ${GOOD_LABEL[material]} zurück` : it.cost.replace('Holz', GOOD_LABEL[material]) }));
+/** "2 Holz zu 1 Bretter" in der eingestellten Sprache */
+function recipeText(inAmount: number, input: Good, outAmount: number, output: Good): string {
+  return t('{a} {in} zu {b} {out}', { a: inAmount, in: t(GOOD_LABEL[input]), b: outAmount, out: t(GOOD_LABEL[output]) });
+}
+
+/** Baukosten als Text, übersetzt */
+export function costLabel(cost: Partial<Stock>): string {
+  return tx(costText(cost));
 }
 
 const WEATHER_ICON: Record<Weather, string> = { normal: 'normal', schmelze: 'schmelze', duerre: 'duerre', schlamm: 'schlamm' };
 
 /** Zahl mit einer Nachkommastelle und Komma */
 export function fmt(n: number): string {
-  return (Math.round(n * 10) / 10).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  return (Math.round(n * 10) / 10).toLocaleString(locale(), { maximumFractionDigits: 1 });
 }
 
 export function pollutionLabel(p: number): string {
-  if (p < 0.1) return 'sauber';
-  if (p < 0.3) return 'leicht trüb';
-  if (p < 0.6) return 'verschmutzt';
-  return 'schlammig';
+  if (p < 0.1) return t('sauber');
+  if (p < 0.3) return t('leicht trüb');
+  if (p < 0.6) return t('verschmutzt');
+  return t('schlammig');
 }
 
 export function moodLabel(mood: number): string {
-  if (mood >= 0.75) return 'glücklich';
-  if (mood >= 0.55) return 'zufrieden';
-  if (mood >= 0.4) return 'mäßig';
-  return 'unglücklich';
+  if (mood >= 0.75) return t('glücklich');
+  if (mood >= 0.55) return t('zufrieden');
+  if (mood >= 0.4) return t('mäßig');
+  return t('unglücklich');
+}
+
+/** "2 Quellen · 1 Abfluss · Start gesetzt" für Leiste und Menü im Editor */
+export function editorSummary(sources: number, sinks: number, startSet: boolean): string {
+  return t('{s} {s|Quelle|Quellen} · {k} {k|Abfluss|Abflüsse} · Start {start}', { s: sources, k: sinks, start: startSet ? t('gesetzt') : t('automatisch') });
 }
 
 export class Hud {
@@ -328,6 +347,8 @@ export class Hud {
   private techFor = techTable(SPECIES.otter.techs);
   /** Name der Flusskette, null ohne Kette; dann zeigt die Leiste den Zufluss von oben */
   private riverName: string | null = null;
+  /** Reiter, der gerade offen ist */
+  private tab: Tab = 'siedlung';
 
   constructor(parent: HTMLElement, cb: HudCallbacks) {
     this.cb = cb;
@@ -340,19 +361,19 @@ export class Hud {
         <div class="goal"></div>
         <div class="res"></div>
         <div class="speed"></div>
-        <button class="icon-btn menu-btn" title="Menü, Speichern, Einstellungen (Esc)">${icon('menu')}</button>
+        <button class="icon-btn menu-btn">${icon('menu')}</button>
       </header>
       <div class="messages"></div>
       <aside class="panel hidden">
-        <div class="panel-head"><h3></h3><button class="icon-btn close" title="Schließen">${icon('close')}</button></div>
+        <div class="panel-head"><h3></h3><button class="icon-btn close">${icon('close')}</button></div>
         <div class="panel-body"></div>
       </aside>
       <nav class="buildbar">
         <div class="tabs"></div>
         <div class="items"></div>
         <div class="options">
-          <div class="opt opt-height"><span>Höhe</span><button class="small minus">−</button><b class="height-value">3</b><button class="small plus">+</button></div>
-          <div class="opt opt-brush"><span>Pinsel</span></div>
+          <div class="opt opt-height"><span class="opt-height-label"></span><button class="small minus">−</button><b class="height-value">3</b><button class="small plus">+</button></div>
+          <div class="opt opt-brush"><span class="opt-brush-label"></span></div>
           <div class="hint"></div>
         </div>
       </nav>`;
@@ -386,22 +407,22 @@ export class Hud {
     this.setBrush(1);
 
     const speedBox = this.root.querySelector('.speed')!;
-    const speeds: [number, string, string][] = [
-      [0, 'pause', 'Pause (Leertaste)'],
-      [1, 'play', 'Normal (1)'],
-      [2, 'schnell', 'Doppelt (2)'],
-      [3, 'schnell', 'Dreifach (3)'],
+    const speeds: [number, string][] = [
+      [0, 'pause'],
+      [1, 'play'],
+      [2, 'schnell'],
+      [3, 'schnell'],
     ];
-    for (const [s, ic, title] of speeds) {
+    for (const [s, ic] of speeds) {
       const btn = document.createElement('button');
       btn.className = 'icon-btn';
-      btn.title = title;
       btn.innerHTML = icon(ic) + (s > 1 ? `<small>${s}×</small>` : '');
       btn.addEventListener('click', () => cb.onSpeed(s));
       speedBox.appendChild(btn);
       this.speedButtons.push(btn);
     }
     this.setSpeed(1);
+    this.applyStaticText();
 
     this.buildTabs();
     this.showTab('siedlung');
@@ -409,18 +430,41 @@ export class Hud {
     this.updateOptions();
   }
 
+  /** feste Beschriftungen (Knopftitel, Optionen) in der eingestellten Sprache */
+  private applyStaticText(): void {
+    (this.root.querySelector('.menu-btn') as HTMLElement).title = t('Menü, Speichern, Einstellungen (Esc)');
+    (this.root.querySelector('.panel .close') as HTMLElement).title = t('Schließen');
+    this.root.querySelector('.opt-height-label')!.textContent = t('Höhe');
+    this.root.querySelector('.opt-brush-label')!.textContent = t('Pinsel');
+    const titles = [t('Pause (Leertaste)'), t('Normal (1)'), t('Doppelt (2)'), t('Dreifach (3)')];
+    this.speedButtons.forEach((btn, i) => {
+      btn.title = titles[i];
+    });
+  }
+
+  /** Sprache gewechselt: alles, was die Leiste zeigt, neu beschriften */
+  relocalize(): void {
+    this.applyStaticText();
+    this.buildTabs();
+    this.showTab(this.tab);
+    this.updateHint();
+    this.lastStatsKey = '';
+    if (this.stats) this.setStats(this.stats);
+    if (this.panelBuilding) this.showBuilding(this.panelBuilding);
+  }
+
   private buildTabs(): void {
     const tabs: [Tab, string][] = this.editor
-      ? [['editor', 'Editor']]
+      ? [['editor', t('Editor')]]
       : [
-          ['siedlung', CATEGORY_LABEL.siedlung],
-          ['freude', CATEGORY_LABEL.freude],
-          ['versorgung', CATEGORY_LABEL.versorgung],
-          ['nahrung', CATEGORY_LABEL.nahrung],
-          ['strom', CATEGORY_LABEL.strom],
-          ['forschung', 'Forschung'],
-          ['wasserbau', 'Wasserbau'],
-          ['gelaende', 'Gelände'],
+          ['siedlung', t(CATEGORY_LABEL.siedlung)],
+          ['freude', t(CATEGORY_LABEL.freude)],
+          ['versorgung', t(CATEGORY_LABEL.versorgung)],
+          ['nahrung', t(CATEGORY_LABEL.nahrung)],
+          ['strom', t(CATEGORY_LABEL.strom)],
+          ['forschung', t('Forschung')],
+          ['wasserbau', t('Wasserbau')],
+          ['gelaende', t('Gelände')],
         ];
     this.tabs.innerHTML = '';
     for (const [t, label] of tabs) {
@@ -475,8 +519,9 @@ export class Hud {
   // --- Modus und Werkzeuge ---------------------------------------------------
 
   private showTab(tab: Tab): void {
+    this.tab = tab;
     for (const b of this.tabs.children) (b as HTMLElement).classList.toggle('active', (b as HTMLElement).dataset.tab === tab);
-    const list = tab === 'editor' ? EDITOR_ITEMS : tab === 'wasserbau' ? waterItems(this.species.material) : tab === 'gelaende' ? LAND_ITEMS : tab === 'forschung' ? researchItems(this.species) : buildItems(tab, this.species);
+    const list = tab === 'editor' ? editorItems() : tab === 'wasserbau' ? waterItems(this.species.material) : tab === 'gelaende' ? landItems() : tab === 'forschung' ? researchItems(this.species) : buildItems(tab, this.species);
     this.items.innerHTML = '';
     this.cards.clear();
     for (const it of list) {
@@ -492,7 +537,7 @@ export class Hud {
         }
         const tech = it.mode.kind === 'build' ? this.techFor[it.mode.id] : undefined;
         if (tech && !this.researched(tech)) {
-          this.setHint(`${it.label} braucht die Forschung ${TECHS[tech].name}. Siehe Reiter Forschung.`, true);
+          this.setHint(t('{name} braucht die Forschung {tech}. Siehe Reiter Forschung.', { name: it.label, tech: t(TECHS[tech].name) }), true);
           return;
         }
         const same = this.modeKey(this.mode) === it.key;
@@ -510,23 +555,24 @@ export class Hud {
     return !!this.stats?.techs.includes(t);
   }
 
-  private clickTech(t: TechId): void {
-    const d = TECHS[t];
-    if (this.researched(t)) {
-      this.setHint(`${d.name} ist erforscht.`);
+  private clickTech(id: TechId): void {
+    const d = TECHS[id];
+    const name = t(d.name);
+    if (this.researched(id)) {
+      this.setHint(t('{name} ist erforscht.', { name }));
       return;
     }
     if (d.requires && !this.researched(d.requires)) {
-      this.setHint(`${d.name} braucht zuerst ${TECHS[d.requires].name}.`, true);
+      this.setHint(t('{name} braucht zuerst {tech}.', { name, tech: t(TECHS[d.requires].name) }), true);
       return;
     }
     const have = this.stats?.knowledge ?? 0;
     if (have < d.cost) {
-      this.setHint(`${d.name} kostet ${d.cost} Wissen, vorhanden sind ${Math.floor(have)}. Bibliothek, Schule und Sternwarte sammeln Wissen.`, true);
+      this.setHint(t('{name} kostet {cost} Wissen, vorhanden sind {have}. Bibliothek, Schule und Sternwarte sammeln Wissen.', { name, cost: d.cost, have: Math.floor(have) }), true);
       return;
     }
-    this.cb.onResearch(t);
-    this.setHint(`${d.name} wird erforscht.`);
+    this.cb.onResearch(id);
+    this.setHint(t('{name} wird erforscht.', { name }));
   }
 
   private modeKey(m: Mode): string {
@@ -554,7 +600,7 @@ export class Hud {
         card.classList.toggle('done', done);
         card.classList.toggle('locked', !done && blocked);
         card.classList.toggle('poor', !done && !blocked && (s?.knowledge ?? 0) < d.cost);
-        card.querySelector('.card-cost')!.textContent = done ? 'erforscht' : blocked ? `braucht ${TECHS[need!].name}` : `${d.cost} Wissen`;
+        card.querySelector('.card-cost')!.textContent = done ? t('erforscht') : blocked ? t('braucht {tech}', { tech: t(TECHS[need!].name) }) : t('{n} Wissen', { n: d.cost });
         continue;
       }
       const def = BUILDINGS[k as BuildingId];
@@ -566,7 +612,7 @@ export class Hud {
       let poor = false;
       for (const g of GOODS) if ((cost[g] ?? 0) > (s?.goods[g] ?? (g === 'holz' ? this.wood : 0))) poor = true;
       card.classList.toggle('poor', !locked && poor);
-      card.querySelector('.card-cost')!.textContent = locked ? `Forschung: ${TECHS[tech].name}` : costText(cost);
+      card.querySelector('.card-cost')!.textContent = locked ? t('Forschung: {tech}', { tech: t(TECHS[tech].name) }) : costLabel(cost);
     }
   }
 
@@ -581,10 +627,10 @@ export class Hud {
 
   private updateHint(): void {
     const m = this.mode;
-    if (m.kind === 'select') this.setHint('Gebäude anklicken für Einzelheiten. Rechte Maustaste oder zwei Finger drehen die Kamera, Rad oder Kneifen zoomt.');
-    else if (m.kind === 'build') this.setHint(`${BUILDINGS[m.id].name} setzen: auf freies, ebenes Land klicken. Esc bricht ab.`);
+    if (m.kind === 'select') this.setHint(t('Gebäude anklicken für Einzelheiten. Rechte Maustaste oder zwei Finger drehen die Kamera, Rad oder Kneifen zoomt.'));
+    else if (m.kind === 'build') this.setHint(t('{name} setzen: auf freies, ebenes Land klicken. Esc bricht ab.', { name: t(BUILDINGS[m.id].name) }));
     else {
-      const it = [...WATER_ITEMS, ...LAND_ITEMS, ...EDITOR_ITEMS].find((i) => i.mode.kind === 'tool' && i.mode.tool === m.tool);
+      const it = [...waterItems(this.species.material), ...landItems(), ...editorItems()].find((i) => i.mode.kind === 'tool' && i.mode.tool === m.tool);
       this.setHint(it?.desc ?? '');
     }
   }
@@ -635,42 +681,46 @@ export class Hud {
 
     if (s.editor) {
       this.season.innerHTML = `<span class="season-icon normal">${icon('editor')}</span>
-      <div class="season-text"><b>Karteneditor</b><small>${s.scenarioName}</small><small class="forecast">Das Wasser läuft, damit der Fluss sichtbar wird</small></div>`;
+      <div class="season-text"><b>${t('Karteneditor')}</b><small>${tx(s.scenarioName)}</small><small class="forecast">${t('Das Wasser läuft, damit der Fluss sichtbar wird')}</small></div>`;
       this.season.className = 'season normal';
-      this.goal.innerHTML = `${icon('wasser')}<div class="goal-text"><b>Karte</b><small>${s.sources} ${s.sources === 1 ? 'Quelle' : 'Quellen'} · ${s.sinks} ${s.sinks === 1 ? 'Abfluss' : 'Abflüsse'} · Start ${s.startSet ? 'gesetzt' : 'automatisch'}</small></div>`;
-      this.goal.title = 'Im Menü (Esc): Karte speichern, teilen oder ein Probespiel starten';
+      this.goal.innerHTML = `${icon('wasser')}<div class="goal-text"><b>${t('Karte')}</b><small>${editorSummary(s.sources, s.sinks, s.startSet)}</small></div>`;
+      this.goal.title = t('Im Menü (Esc): Karte speichern, teilen oder ein Probespiel starten');
       this.goal.classList.remove('done');
       this.res.innerHTML = '';
       return;
     }
 
-    const phase = WEATHER_INFO[s.weather].label;
-    const nextLabel = WEATHER_INFO[info.next].label;
+    const phase = t(WEATHER_INFO[s.weather].label);
+    const nextLabel = t(WEATHER_INFO[info.next].label);
     const forecast =
       info.nextMin === info.nextMax
-        ? `Dann ${nextLabel}, genau ${info.nextMin} ${info.nextMin === 1 ? 'Tag' : 'Tage'}`
-        : `Dann ${nextLabel}, ${info.nextMin} bis ${info.nextMax} Tage`;
+        ? t('Dann {next}, genau {n} {n|Tag|Tage}', { next: nextLabel, n: info.nextMin })
+        : t('Dann {next}, {min} bis {max} Tage', { next: nextLabel, min: info.nextMin, max: info.nextMax });
     this.season.innerHTML = `<span class="season-icon ${s.weather}">${icon(WEATHER_ICON[s.weather])}</span>
-      <div class="season-text"><b>Tag ${info.day} · Jahr ${info.year}</b><small>${phase}, noch ${info.daysLeft} ${info.daysLeft === 1 ? 'Tag' : 'Tage'}</small><small class="forecast">${forecast}</small></div>`;
+      <div class="season-text"><b>${t('Tag {day} · Jahr {year}', { day: info.day, year: info.year })}</b><small>${t('{phase}, noch {n} {n|Tag|Tage}', { phase, n: info.daysLeft })}</small><small class="forecast">${forecast}</small></div>`;
     this.season.className = `season ${s.weather}`;
+    const scenarioName = tx(s.scenarioName);
 
     if (s.goal) {
       const done = s.outcome === 'won';
       const popOk = s.population >= s.goal.population;
-      const parts = [`<span class="${popOk ? 'ok' : ''}">${s.population}/${s.goal.population} ${this.species.many}</span>`];
+      const parts = [`<span class="${popOk ? 'ok' : ''}">${s.population}/${s.goal.population} ${speciesWord(this.species, 'many')}</span>`];
       if (s.goal.kind === 'clan') {
-        parts.push(`<span class="${info.year >= s.goal.year ? 'ok' : ''}">Jahr ${info.year}/${s.goal.year}</span>`);
+        parts.push(`<span class="${info.year >= s.goal.year ? 'ok' : ''}">${t('Jahr {year}/{goal}', { year: info.year, goal: s.goal.year })}</span>`);
       } else {
-        parts.unshift(`<span class="${s.deepCells >= s.goal.cells ? 'ok' : ''}">See ${s.deepCells}/${s.goal.cells}</span>`, `<span class="${s.goalDays >= s.goal.days ? 'ok' : ''}">${Math.floor(s.goalDays)}/${s.goal.days} Tage</span>`);
+        parts.unshift(
+          `<span class="${s.deepCells >= s.goal.cells ? 'ok' : ''}">${t('See {n}/{goal}', { n: s.deepCells, goal: s.goal.cells })}</span>`,
+          `<span class="${s.goalDays >= s.goal.days ? 'ok' : ''}">${t('{n}/{goal} Tage', { n: Math.floor(s.goalDays), goal: s.goal.days })}</span>`,
+        );
       }
-      this.goal.innerHTML = `${icon(done ? 'trophy' : 'ziel')}<div class="goal-text"><b>${done ? 'Ziel erreicht' : 'Ziel'}</b><small>${parts.join(' · ')}</small></div>`;
-      this.goal.title = `${s.scenarioName}: ${goalText(s.goal, s.species)}`;
+      this.goal.innerHTML = `${icon(done ? 'trophy' : 'ziel')}<div class="goal-text"><b>${done ? t('Ziel erreicht') : t('Ziel')}</b><small>${parts.join(' · ')}</small></div>`;
+      this.goal.title = `${scenarioName}: ${goalLabel(s.goal, s.species)}`;
     } else if (s.scenario === DAILY_ID) {
-      this.goal.innerHTML = `${icon('trophy')}<div class="goal-text"><b>Tageskarte</b><small>${dailyScore(info.day - 1, s.population)} Punkte · Tag ${info.day}</small></div>`;
-      this.goal.title = `${s.scenarioName}: 10 Punkte je überstandenem Tag, 5 je Otter`;
+      this.goal.innerHTML = `${icon('trophy')}<div class="goal-text"><b>${t('Tageskarte')}</b><small>${t('{pts} Punkte · Tag {day}', { pts: dailyScore(info.day - 1, s.population), day: info.day })}</small></div>`;
+      this.goal.title = `${scenarioName}: ${t('10 Punkte je überstandenem Tag, 5 je Otter')}`;
     } else {
-      this.goal.innerHTML = `${icon('ziel')}<div class="goal-text"><b>Freies Spiel</b><small>kein Ziel</small></div>`;
-      this.goal.title = s.scenarioName;
+      this.goal.innerHTML = `${icon('ziel')}<div class="goal-text"><b>${t('Freies Spiel')}</b><small>${t('kein Ziel')}</small></div>`;
+      this.goal.title = scenarioName;
     }
     this.goal.classList.toggle('done', s.outcome === 'won');
 
@@ -678,32 +728,36 @@ export class Hud {
       `<div class="chip ${cls}" title="${title}">${icon(ic)}<b>${value}</b></div>`;
     const moodCls = s.mood < 0.4 ? 'warn' : s.mood >= 0.75 ? 'good' : '';
     const dirty = s.waterPollution >= 0.3;
-    const foodKinds = FOODS.filter((g) => s.goods[g] >= 1).map((g) => `${Math.floor(s.goods[g])} ${GOOD_LABEL[g]}`);
+    const foodKinds = FOODS.filter((g) => s.goods[g] >= 1).map((g) => `${Math.floor(s.goods[g])} ${t(GOOD_LABEL[g])}`);
     const sp = this.species;
     const showPlanks = sp.techs.includes('zimmerei') && (s.goods.bretter >= 1 || s.techs.includes('zimmerei'));
     const material = sp.material;
     const stock = s.goods[material];
+    const good = t(GOOD_LABEL[material]);
+    const popTitle =
+      t('Bewohner / Betten') + (s.children ? t(', davon {n} Junge', { n: s.children }) : '') + (s.sick ? t(', {n} krank', { n: s.sick }) : '');
     this.res.innerHTML =
-      chip(sp.id, `Bewohner / Betten${s.children ? `, davon ${s.children} Junge` : ''}${s.sick ? `, ${s.sick} krank` : ''}`, `${s.population}<span>/${s.housing}</span>`, s.population > s.housing ? 'warn' : '') +
-      (s.sick ? chip('krank', `Kranke ${sp.many}: schmutziges Wasser getrunken. Sauberes Wasser und eine Heilerhütte helfen.`, `${s.sick}`, 'warn') : '') +
-      chip(s.mood < 0.4 ? 'moodBad' : 'mood', `Zufriedenheit: ${moodLabel(s.mood)}. Hütten, Essen, Wasser, Abwechslung beim Essen und Freude-Gebäude machen zufrieden.`, `${Math.round(s.mood * 100)}<span>%</span>`, moodCls) +
-      chip(material, `${GOOD_LABEL[material]} im Lager / Platz${s.toolBonus ? '. Werkzeug für alle: der Clan arbeitet schneller' : ''}`, `${Math.floor(stock)}<span>/${s.storageCap}</span>`, stock < 5 ? 'warn' : '') +
-      (showPlanks ? chip('bretter', 'Bretter im Lager / Platz. Das Sägewerk macht sie aus Holz.', `${Math.floor(s.goods.bretter)}<span>/${s.storageCap}</span>`, '') : '') +
-      chip('nahrung', `Nahrung im Lager: ${foodKinds.length ? foodKinds.join(', ') : 'nichts'}. Mehrere Sorten machen zufrieden.`, `${Math.floor(s.food)}<span>/${s.storageCap}</span>`, s.food < s.population ? 'warn' : '') +
-      chip('wasser', `Wasser im Speicher / Speicherplatz, ${pollutionLabel(s.waterPollution)}${dirty ? '. Ein Sandfilter reinigt es' : ''}`, `${Math.floor(s.water)}<span>/${s.waterCap}</span>`, dirty || (s.waterCap > 0 && s.water < s.population) ? 'warn' : '') +
+      chip(sp.id, popTitle, `${s.population}<span>/${s.housing}</span>`, s.population > s.housing ? 'warn' : '') +
+      (s.sick ? chip('krank', t('Kranke {many}: schmutziges Wasser getrunken. Sauberes Wasser und eine Heilerhütte helfen.', { many: speciesWord(sp, 'many') }), `${s.sick}`, 'warn') : '') +
+      chip(s.mood < 0.4 ? 'moodBad' : 'mood', t('Zufriedenheit: {mood}. Hütten, Essen, Wasser, Abwechslung beim Essen und Freude-Gebäude machen zufrieden.', { mood: moodLabel(s.mood) }), `${Math.round(s.mood * 100)}<span>%</span>`, moodCls) +
+      chip(material, t('{good} im Lager / Platz', { good }) + (s.toolBonus ? t('. Werkzeug für alle: der Clan arbeitet schneller') : ''), `${Math.floor(stock)}<span>/${s.storageCap}</span>`, stock < 5 ? 'warn' : '') +
+      (showPlanks ? chip('bretter', t('Bretter im Lager / Platz. Das Sägewerk macht sie aus Holz.'), `${Math.floor(s.goods.bretter)}<span>/${s.storageCap}</span>`, '') : '') +
+      chip('nahrung', t('Nahrung im Lager: {list}. Mehrere Sorten machen zufrieden.', { list: foodKinds.length ? foodKinds.join(', ') : t('nichts') }), `${Math.floor(s.food)}<span>/${s.storageCap}</span>`, s.food < s.population ? 'warn' : '') +
+      chip('wasser', t('Wasser im Speicher / Speicherplatz, {state}', { state: pollutionLabel(s.waterPollution) }) + (dirty ? t('. Ein Sandfilter reinigt es') : ''), `${Math.floor(s.water)}<span>/${s.waterCap}</span>`, dirty || (s.waterCap > 0 && s.water < s.population) ? 'warn' : '') +
       (this.riverName
-        ? chip('river', `Flusskette ${this.riverName}: von oben kommen ${Math.round(s.riverFactor * 100)} % des normalen Zuflusses an, dein Abfluss liegt bei ${Math.round(s.outflowShare * 100)} %.`, `${Math.round(s.riverFactor * 100)}<span>%</span>`, s.riverFactor < 0.7 ? 'warn' : s.riverFactor > 1.3 ? 'good' : '')
+        ? chip('river', t('Flusskette {name}: von oben kommen {in} % des normalen Zuflusses an, dein Abfluss liegt bei {out} %.', { name: this.riverName, in: Math.round(s.riverFactor * 100), out: Math.round(s.outflowShare * 100) }), `${Math.round(s.riverFactor * 100)}<span>%</span>`, s.riverFactor < 0.7 ? 'warn' : s.riverFactor > 1.3 ? 'good' : '')
         : '') +
-      (s.hasPower ? chip('strom', `Strom: Erzeugung / Bedarf. ${s.power.ratio < 1 ? 'Es fehlt Strom, Maschinen laufen langsamer.' : 'Alle Maschinen laufen.'}`, `${fmt(s.power.supply)}<span>/${fmt(s.power.demand)}</span>`, s.power.ratio < 1 ? 'warn' : '') : '') +
-      (s.hasKnowledge ? chip('wissen', `Wissen für die Forschung, ${s.techs.filter((t) => sp.techs.includes(t)).length} von ${sp.techs.length} Techniken erforscht. Reiter Forschung.`, `${Math.floor(s.knowledge)}`, '') : '');
+      (s.hasPower ? chip('strom', `${t('Strom: Erzeugung / Bedarf.')} ${s.power.ratio < 1 ? t('Es fehlt Strom, Maschinen laufen langsamer.') : t('Alle Maschinen laufen.')}`, `${fmt(s.power.supply)}<span>/${fmt(s.power.demand)}</span>`, s.power.ratio < 1 ? 'warn' : '') : '') +
+      (s.hasKnowledge ? chip('wissen', t('Wissen für die Forschung, {done} von {all} Techniken erforscht. Reiter Forschung.', { done: s.techs.filter((x) => sp.techs.includes(x)).length, all: sp.techs.length }), `${Math.floor(s.knowledge)}`, '') : '');
   }
 
   pushMessages(list: string[]): void {
     for (const text of list) {
       const el = document.createElement('div');
+      // Tonfall am deutschen Original der Simulation ablesen, dann übersetzen
       const tone = messageTone(text);
       el.className = `msg${tone ? ` ${tone}` : ''}`;
-      el.textContent = text;
+      el.textContent = tx(text);
       this.messages.appendChild(el);
       while (this.messages.children.length > 5) this.messages.firstElementChild!.remove();
       setTimeout(() => {
@@ -718,39 +772,40 @@ export class Hud {
     this.panel.classList.toggle('hidden', !b);
     if (!b) return;
     const def = BUILDINGS[b.def];
-    this.panelTitle.textContent = def.name;
+    this.panelTitle.textContent = t(def.name);
     const rows: string[] = [];
-    if (b.flooded) rows.push(`<div class="row bad"><span>Hochwasser</span><b>Schaden ${Math.round(b.damage * 100)} %</b></div>`);
-    else if (b.damage > 0.02) rows.push(`<div class="row"><span>Schaden heilt</span><b>${Math.round(b.damage * 100)} %</b></div>`);
+    const row = (label: string, value: string, cls = '') => `<div class="row${cls}"><span>${label}</span><b>${value}</b></div>`;
+    if (b.flooded) rows.push(row(t('Hochwasser'), t('Schaden {n} %', { n: Math.round(b.damage * 100) }), ' bad'));
+    else if (b.damage > 0.02) rows.push(row(t('Schaden heilt'), `${Math.round(b.damage * 100)} %`));
     if (!b.built) {
-      rows.push(`<div class="row"><span>Baustelle</span><b>${Math.round(b.progress * 100)} %</b></div>`);
+      rows.push(row(t('Baustelle'), `${Math.round(b.progress * 100)} %`));
       for (const g of GOODS) {
         const need = def.cost[g] ?? 0;
-        if (need) rows.push(`<div class="row${b.deliveredGoods[g] < need ? ' open' : ''}"><span>${GOOD_LABEL[g]} geliefert</span><b>${Math.floor(b.deliveredGoods[g])} / ${need}</b></div>`);
+        if (need) rows.push(row(t('{good} geliefert', { good: t(GOOD_LABEL[g]) }), `${Math.floor(b.deliveredGoods[g])} / ${need}`, b.deliveredGoods[g] < need ? ' open' : ''));
       }
     } else {
-      if (def.workers) rows.push(`<div class="row"><span>Arbeiter</span><b>${b.workers} / ${def.workers}</b></div>`);
-      if (def.housing) rows.push(`<div class="row"><span>Bewohner</span><b>${b.residents} / ${def.housing}</b></div>`);
+      if (def.workers) rows.push(row(t('Arbeiter'), `${b.workers} / ${def.workers}`));
+      if (def.housing) rows.push(row(t('Bewohner'), `${b.residents} / ${def.housing}`));
       if (def.storage) {
         for (const g of GOODS) {
-          if (b.stock[g] >= 1 || g === 'holz' || g === 'beeren') rows.push(`<div class="row"><span>${GOOD_LABEL[g]}</span><b>${Math.floor(b.stock[g])} / ${def.storage}</b></div>`);
+          if (b.stock[g] >= 1 || g === 'holz' || g === 'beeren') rows.push(row(t(GOOD_LABEL[g]), `${Math.floor(b.stock[g])} / ${def.storage}`));
         }
       }
-      if (def.recipe) rows.push(`<div class="row"><span>Verarbeitet</span><b>${def.recipe.inAmount} ${GOOD_LABEL[def.recipe.input]} zu ${def.recipe.outAmount} ${GOOD_LABEL[def.recipe.output]}</b></div>`);
-      if (def.harvest) rows.push(`<div class="row"><span>Reife</span><b>${b.growth >= 1 ? 'erntereif' : `${Math.round(b.growth * 100)} %`}</b></div>`);
-      if (def.knowledge) rows.push(`<div class="row"><span>Wissen</span><b>${fmt(def.knowledge)} je Schicht und Arbeiter</b></div>`);
-      if (def.waterCap) rows.push(`<div class="row"><span>Speicherplatz</span><b>${def.waterCap} Wasser</b></div>`);
-      if (DRINK_SPOTS.includes(b.def) && this.stats) rows.push(`<div class="row${this.stats.waterPollution >= 0.3 ? ' bad' : ''}"><span>Wasser im Speicher</span><b>${pollutionLabel(this.stats.waterPollution)}</b></div>`);
-      if (def.powerGen) rows.push(`<div class="row"><span>Strom</span><b>${fmt(b.power)} von ${fmt(def.powerGen)}</b></div>`);
-      if (def.powerUse) rows.push(`<div class="row${b.power < 1 ? ' bad' : ''}"><span>Strom</span><b>${b.power >= 1 ? 'versorgt' : `${Math.round(b.power * 100)} % versorgt`}</b></div>`);
+      if (def.recipe) rows.push(row(t('Verarbeitet'), recipeText(def.recipe.inAmount, def.recipe.input, def.recipe.outAmount, def.recipe.output)));
+      if (def.harvest) rows.push(row(t('Reife'), b.growth >= 1 ? t('erntereif') : `${Math.round(b.growth * 100)} %`));
+      if (def.knowledge) rows.push(row(t('Wissen'), t('{n} je Schicht und Arbeiter', { n: fmt(def.knowledge) })));
+      if (def.waterCap) rows.push(row(t('Speicherplatz'), t('{n} Wasser', { n: def.waterCap })));
+      if (DRINK_SPOTS.includes(b.def) && this.stats) rows.push(row(t('Wasser im Speicher'), pollutionLabel(this.stats.waterPollution), this.stats.waterPollution >= 0.3 ? ' bad' : ''));
+      if (def.powerGen) rows.push(row(t('Strom'), t('{a} von {b}', { a: fmt(b.power), b: fmt(def.powerGen) })));
+      if (def.powerUse) rows.push(row(t('Strom'), b.power >= 1 ? t('versorgt') : t('{n} % versorgt', { n: Math.round(b.power * 100) }), b.power < 1 ? ' bad' : ''));
       if (b.def === 'flossanleger') {
-        rows.push(`<div class="row${b.district ? '' : ' bad'}"><span>Bezirk</span><b>${b.district || `kein Lager im Umkreis von ${def.range} Feldern`}</b></div>`);
-        rows.push(`<div class="row${b.raftText?.startsWith('sitzt') || b.raftText?.startsWith('kein') ? ' bad' : ''}"><span>Floß</span><b>${b.raftText ?? ''}</b></div>`);
-      } else if (def.range) rows.push(`<div class="row"><span>${def.joy ? 'Wirkungskreis' : 'Umkreis'}</span><b>${def.range} Felder</b></div>`);
-      if (def.floodDepth >= 1.5) rows.push(`<div class="row"><span>Hochwasser</span><b>hält stand</b></div>`);
-      else if (def.floodDepth >= 0.9) rows.push(`<div class="row"><span>Hochwasser</span><b>steht auf Pfählen</b></div>`);
+        rows.push(row(t('Bezirk'), b.district ? tx(b.district) : t('kein Lager im Umkreis von {n} Feldern', { n: def.range }), b.district ? '' : ' bad'));
+        rows.push(row(t('Floß'), tx(b.raftText ?? ''), b.raftText?.startsWith('sitzt') || b.raftText?.startsWith('kein') ? ' bad' : ''));
+      } else if (def.range) rows.push(row(def.joy ? t('Wirkungskreis') : t('Umkreis'), t('{n} Felder', { n: def.range })));
+      if (def.floodDepth >= 1.5) rows.push(row(t('Hochwasser'), t('hält stand')));
+      else if (def.floodDepth >= 0.9) rows.push(row(t('Hochwasser'), t('steht auf Pfählen')));
     }
-    this.panelBody.innerHTML = `<p class="desc">${def.desc}</p>${rows.join('')}<button class="danger demolish">Abreißen</button>`;
+    this.panelBody.innerHTML = `<p class="desc">${t(def.desc)}</p>${rows.join('')}<button class="danger demolish">${t('Abreißen')}</button>`;
     this.panelBody.querySelector('.demolish')!.addEventListener('click', () => {
       this.cb.onDemolish(b.id);
       this.showBuilding(null);
